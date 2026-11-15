@@ -38,6 +38,10 @@ return [
         'domain' => env('ENPS_WEB_DOMAIN', ''),
         'timezone' => env('ENPS_WEB_TIMEZONE', 'Europe/Chisinau'),
         'timeout' => (int) env('ENPS_WEB_TIMEOUT', 20),
+        'scheduled_max_playlists_per_run' => (int) env('ENPS_SCHEDULED_MAX_PLAYLISTS_PER_RUN', 2),
+        'scheduled_request_delay_ms' => (int) env('ENPS_SCHEDULED_REQUEST_DELAY_MS', 750),
+        'scheduled_batch_interval_minutes' => (int) env('ENPS_SCHEDULED_BATCH_INTERVAL_MINUTES', 5),
+        'scheduled_retry_delay_minutes' => (int) env('ENPS_SCHEDULED_RETRY_DELAY_MINUTES', 15),
     ],
 
 ];

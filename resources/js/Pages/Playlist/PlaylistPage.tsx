@@ -13,19 +13,28 @@ import Pagination from '@/Components/UI/Pagination';
 import {imageFilename, saveImageAs} from '@/Utils/imageDownload';
 import ImageWithLoader from '@/Components/UI/ImageWithLoader';
 import EnpsPlaylistImportDialog from '@/Components/Playlist/EnpsPlaylistImportDialog';
+import EnpsDailyEditions from './EnpsDailyEditions';
+
+interface TodayEnpsEdition {
+    title: string;
+    recoverable: boolean;
+    playlists: {id: number; title: string; workAt: string | null}[];
+}
 
 interface PlaylistPageProps extends PageProps {
     playlists?: Playlist[]
     articles?: Article[]
     images: PaginatedResource<Image>
     filters: {search: string}
+    todayEnpsEditions?: TodayEnpsEdition[]
 }
 
-const PlaylistPage = ({auth, playlists, articles, images, filters}: PlaylistPageProps) => {
+const PlaylistPage = ({auth, playlists, articles, images, filters, todayEnpsEditions = []}: PlaylistPageProps) => {
     const [searchTag, setSearchTag] = useState(filters.search);
     const [uploadError, setUploadError] = useState('');
     const [editingImage, setEditingImage] = useState<Image | null>(null);
     const [enpsImportOpen, setEnpsImportOpen] = useState(false);
+    const [enpsImportSearch, setEnpsImportSearch] = useState('');
     const renderImages = useTypedSelector(selectAllImages);
     const {setArticles, setImages} = useActions();
     const {setData, post, processing} = useForm<{file: File | null}>({file: null});
@@ -65,17 +74,15 @@ const PlaylistPage = ({auth, playlists, articles, images, filters}: PlaylistPage
         saveImageAs(image.url, imageFilename(fileName));
     };
 
+    const openEnpsImport = (search = '') => {
+        setEnpsImportSearch(search);
+        setEnpsImportOpen(true);
+    };
+
     return (
         <AuthenticatedLayout user={auth.user}>
             <Head title="Playlisturi"/>
-            <div className="ios-page">
-                <header className="ios-page-header">
-                    <div>
-                        <p className="ios-eyebrow">Workspace editorial</p>
-                        <h1 className="ios-title">Construiește fiecare jurnal în ritmul tău.</h1>
-                        <p className="ios-subtitle">Importă playlistul, caută vizualurile potrivite și continuă editarea fără să întrerupi fluxul.</p>
-                    </div>
-                </header>
+            <div className="ios-page playlist-index-page">
                 <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
                     <section className="ios-card overflow-hidden">
                         <div className="ios-card-header flex-col gap-4 sm:flex-row">
@@ -114,22 +121,22 @@ const PlaylistPage = ({auth, playlists, articles, images, filters}: PlaylistPage
                         <Pagination pagination={images}/>
                     </section>
 
-                    <aside className="space-y-5">
+                    <aside className="space-y-3">
                         <section className="ios-card p-3 sm:p-4">
                             <div className="grid grid-cols-[minmax(0,1.65fr)_minmax(118px,1fr)] gap-2.5">
                                 <button type="button" onClick={() => setEnpsImportOpen(true)}
-                                        className="group flex min-h-[92px] items-center gap-3 rounded-[18px] border border-[#2878ff]/45 bg-gradient-to-br from-white/90 to-[#edf4ff]/80 px-3.5 py-3 text-left shadow-[0_8px_22px_rgba(40,120,255,0.09),inset_0_1px_0_rgba(255,255,255,0.8)] transition hover:border-[#2878ff]/70 hover:shadow-[0_10px_26px_rgba(40,120,255,0.15)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#2878ff]/20">
-                                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] bg-gradient-to-br from-[#29b7e8] via-[#347cf4] to-[#7059ee] text-white shadow-[0_6px_16px_rgba(53,104,224,0.2)] transition group-hover:-translate-y-0.5">
-                                        <ArrowUpTrayIcon className="h-5 w-5"/>
+                                        className="group flex min-h-[72px] items-center gap-2.5 rounded-[16px] border border-[#2878ff]/45 bg-gradient-to-br from-white/90 to-[#edf4ff]/80 px-3 py-2 text-left shadow-[0_8px_22px_rgba(40,120,255,0.09),inset_0_1px_0_rgba(255,255,255,0.8)] transition hover:border-[#2878ff]/70 hover:shadow-[0_10px_26px_rgba(40,120,255,0.15)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#2878ff]/20">
+                                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-gradient-to-br from-[#29b7e8] via-[#347cf4] to-[#7059ee] text-white shadow-[0_6px_16px_rgba(53,104,224,0.2)] transition group-hover:-translate-y-0.5">
+                                        <ArrowUpTrayIcon className="h-4 w-4"/>
                                     </span>
                                     <span className="min-w-0">
                                         <span className="block text-sm font-semibold text-[#286ee7]">Importă din ENPS</span>
                                         <span className="mt-1 block text-xs leading-4 text-[#65728a]">Alege un playlist din ENPS</span>
                                     </span>
                                 </button>
-                                <label className="group flex min-h-[92px] cursor-pointer items-center gap-2 rounded-[18px] border border-dashed border-[#9aabc4]/55 bg-white/30 px-3 py-3 text-left transition hover:border-[#2878ff]/50 hover:bg-white/55 focus-within:ring-4 focus-within:ring-[#2878ff]/15">
-                                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/75 text-[#71809a] transition group-hover:text-[#286ee7]">
-                                        <ArrowUpTrayIcon className="h-4 w-4"/>
+                                <label className="group flex min-h-[72px] cursor-pointer items-center gap-2 rounded-[16px] border border-dashed border-[#9aabc4]/55 bg-white/30 px-2.5 py-2 text-left transition hover:border-[#2878ff]/50 hover:bg-white/55 focus-within:ring-4 focus-within:ring-[#2878ff]/15">
+                                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px] bg-white/75 text-[#71809a] transition group-hover:text-[#286ee7]">
+                                        <ArrowUpTrayIcon className="h-3.5 w-3.5"/>
                                     </span>
                                     <span className="min-w-0">
                                         <span className="block text-xs font-semibold text-[#4f5f78]">{processing ? 'Se procesează…' : 'Fișier HTM'}</span>
@@ -141,11 +148,12 @@ const PlaylistPage = ({auth, playlists, articles, images, filters}: PlaylistPage
                             {uploadError && <p role="alert" className="mt-3 rounded-xl bg-[#ff3b30]/10 px-3 py-2 text-sm text-[#ff3b30]">{uploadError}</p>}
                         </section>
 
+                        <EnpsDailyEditions editions={todayEnpsEditions} onImport={title => openEnpsImport(title)}/>
+
                         <section className="ios-card overflow-hidden">
-                            <div className="ios-card-header">
+                            <div className="ios-card-header !min-h-0 !py-3">
                                 <div>
                                     <h2 className="ios-section-title">Activitate recentă</h2>
-                                    <p className="mt-1 text-xs text-[#65728a]">Ultimele playlisturi importate</p>
                                 </div>
                             </div>
                             <ListOfPlaylists playlists={playlists}/>
@@ -153,7 +161,7 @@ const PlaylistPage = ({auth, playlists, articles, images, filters}: PlaylistPage
                     </aside>
                 </div>
                 <SavedImageEditorDialog image={editingImage} isOpen={editingImage !== null} onClose={() => setEditingImage(null)}/>
-                {enpsImportOpen && <EnpsPlaylistImportDialog isOpen={enpsImportOpen} onClose={() => setEnpsImportOpen(false)}/>}
+                {enpsImportOpen && <EnpsPlaylistImportDialog isOpen={enpsImportOpen} initialSearch={enpsImportSearch} onClose={() => setEnpsImportOpen(false)}/>}
             </div>
         </AuthenticatedLayout>
     );

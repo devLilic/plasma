@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\EnpsPlaylistImportController;
+use App\Http\Controllers\EnpsScheduledPlaylistSettingsController;
 use App\Http\Controllers\ImagesController;
 use App\Http\Controllers\ImageStorageSettingsController;
 use App\Http\Controllers\ImageQualitySettingsController;
@@ -61,8 +62,13 @@ Route::middleware('auth')->group(function () {
         ->name('profile.playlist-title-exclusions.update');
     Route::patch('/profile/mos-name-graphics', [NameGraphicTemplatesSettingsController::class, 'update'])
         ->name('profile.mos-name-graphics.update');
+    Route::patch('/profile/enps-scheduled-import', [EnpsScheduledPlaylistSettingsController::class, 'updateImport'])
+        ->name('profile.enps-scheduled-import.update');
+    Route::patch('/profile/enps-weekday-lineup', [EnpsScheduledPlaylistSettingsController::class, 'updateWeekdayLineup'])
+        ->name('profile.enps-weekday-lineup.update');
 
     Route::post('/playlists/enps/catalog', [EnpsPlaylistImportController::class, 'catalog'])->name('playlists.enps.catalog');
+    Route::post('/playlists/enps/today-catalog', [EnpsPlaylistImportController::class, 'todayCatalog'])->name('playlists.enps.today-catalog');
     Route::post('/playlists/enps/import', [EnpsPlaylistImportController::class, 'import'])->name('playlists.enps.import');
     Route::resource('playlists', PlaylistsController::class)
         ->only(['index', 'store', 'show', 'destroy'])

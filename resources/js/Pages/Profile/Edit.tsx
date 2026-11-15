@@ -10,8 +10,9 @@ import ImageQualitySettings from './Partials/ImageQualitySettings';
 import PlaylistTitleExclusionsSettings from './Partials/PlaylistTitleExclusionsSettings';
 import LBPortalSettings, {type LBPortalSettingsData} from './Partials/LBPortalSettings';
 import NameGraphicTemplatesSettings from './Partials/NameGraphicTemplatesSettings';
+import EnpsScheduledPlaylistSettings from './Partials/EnpsScheduledPlaylistSettings';
 
-export default function Edit({ auth, mustVerifyEmail, status, imageStoragePath, imageMinimumDimensions, playlistTitleExclusions, lbPortalSettings, nameGraphicTemplates }: PageProps<{ mustVerifyEmail: boolean, status?: string, imageStoragePath: string, imageMinimumDimensions: {width: number; height: number}, playlistTitleExclusions: string[], lbPortalSettings: LBPortalSettingsData, nameGraphicTemplates: string[] }>) {
+export default function Edit({ auth, mustVerifyEmail, status, imageStoragePath, imageMinimumDimensions, playlistTitleExclusions, lbPortalSettings, nameGraphicTemplates, enpsScheduledImportSettings, enpsWeekdayLineups, enpsSyncStatus }: PageProps<{ mustVerifyEmail: boolean, status?: string, imageStoragePath: string, imageMinimumDimensions: {width: number; height: number}, playlistTitleExclusions: string[], lbPortalSettings: LBPortalSettingsData, nameGraphicTemplates: string[], enpsScheduledImportSettings: {titles:string[];runAt:string}, enpsWeekdayLineups: Record<string,string[]>, enpsSyncStatus: {status:string|null;lastAttemptAt:string|null;lastSuccessAt:string|null;message:string|null} }>) {
     return (
         <AuthenticatedLayout
             user={auth.user}
@@ -26,6 +27,7 @@ export default function Edit({ auth, mustVerifyEmail, status, imageStoragePath, 
                         <p className="ios-subtitle">Gestionează biblioteca media, datele contului și securitatea.</p>
                     </div>
                     <PlaylistTitleExclusionsSettings initialTerms={playlistTitleExclusions}/>
+                    <EnpsScheduledPlaylistSettings importSettings={enpsScheduledImportSettings} weekdayLineups={enpsWeekdayLineups} syncStatus={enpsSyncStatus}/>
                     <LBPortalSettings settings={lbPortalSettings}/>
                     <NameGraphicTemplatesSettings initialTemplates={nameGraphicTemplates}/>
                     <ImageStorageSettings initialPath={imageStoragePath}/>

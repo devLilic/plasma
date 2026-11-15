@@ -4,15 +4,16 @@ Acest document este referința funcțională pentru integrarea ENPS, importul HT
 
 ## Scop și limite
 
-Un playlist ENPS importat devine o copie locală, editabilă în Plasma. Nu există sincronizare automată după import. Sincronizarea se face numai când utilizatorul apasă **Refresh playlist**. Importul local HTM rămâne disponibil ca alternativă și își păstrează parserul și ruta existente.
+Un playlist ENPS importat devine o copie locală, editabilă în Plasma. Playlisturile existente nu se sincronizează automat: refresh-ul lor se face numai când utilizatorul apasă **Refresh playlist** sau selectează ediția în blocul **Astăzi**. Importul programat verifică edițiile noi și importă doar playlisturile care lipsesc; importul local HTM rămâne disponibil ca alternativă și își păstrează parserul și ruta existentă.
 
 ## Interfață și flux
 
 Pagina playlistului are acum fluxul operațional [Pregătire / LIVE](playlist-live.md). Descrierile de mai jos ale vizualizării istorice cu text integral și carduri MOS separate documentează parserul și componentele de bază; interfața operațională separă preview-ul imaginii de articolul MOS, păstrând ordinea și fragmentele calculate din sursa originală.
 
-- Pagina `/playlists` nu inițiază conexiuni ENPS la încărcare.
+- Redarea inițială a paginii `/playlists` folosește doar baza locală; după montarea blocului **Astăzi**, browserul autentificat solicită endpointul catalogului zilei. Serverul citește numai lista ENPS (`/api/Lists`), fără `RundownContent` sau `BasicContent`, apoi trimite în UI doar emisiunile configurate pentru ziua curentă și edițiile cu data de azi. Rezultatul este memorat în cache pentru utilizatorul și ziua curentă; accesările și filele concurente reutilizează catalogul.
 - Acțiunea principală este **Importă din ENPS**. Opțiunea de import HTM rămâne secundară și disponibilă.
-- Conectarea ENPS și citirea catalogului au loc numai în modalul de import, deschis explicit de utilizator. Lista poate fi căutată și reîncărcată. Sub căutare sunt butoane de filtru rapid (`1300`, `1900`, `sport`, `weekend`, `Retrospectiva`, `Impact Global`) care completează câmpul; filtrarea locală rămâne parțială și fără diferență de majuscule/minuscule.
+- Conectarea ENPS și citirea catalogului din modal au loc numai când utilizatorul deschide modalul de import; pagina `/playlists` nu contactează ENPS. Catalogul afișează numai titlurile configurate în Setări, comparate exact după normalizarea majusculelor și spațiilor; playlisturi precum `conserve` sau `contacte` nu apar dacă nu sunt configurate. Lista poate fi căutată și reîncărcată. Filtrele rapide sunt `1300`, `1900`, `sport`, `weekend` și `Retrospectiva`; fiecare completează câmpul de căutare.
+- Setările includ titlurile eligibile pentru import și ora zilnică a verificării, precum și programul titlurilor pentru fiecare zi a săptămânii. Blocul **Astăzi** deasupra Activității recente afișează edițiile găsite în catalogul ENPS pentru ziua curentă, inclusiv edițiile care încă nu au conținut importat local. La selectarea unei ediții noi, Plasma citește rundown-ul și BasicContent, creează copia locală și deschide pagina ei. La selectarea unei ediții deja importate, Plasma o actualizează și o deschide, exceptând cazul când a fost accesată cu succes din ENPS în ultimele 5 minute; atunci se deschide direct copia locală. Ora ultimei accesări ENPS este păstrată în baza de date, nu este afișată în blocul **Astăzi**. Butonul explicit **Refresh playlist** continuă să recitească ENPS la fiecare apăsare.
 - Acțiunile ENPS și HTM stau compact pe același rând când spațiul permite; ENPS are vizual prioritate, HTM rămâne alternativa secundară.
 - Fiecare rând de catalog afișează titlul și dedesubt data/ora fără prefixul „Data și ora:”, cu contrast suficient. Valoarea `workAt` este derivată din câmpurile de dată/oră ale înregistrării ENPS, cu fallback la data/ora dintre parantezele pătrate din titlu; este interpretată în `ENPS_WEB_TIMEZONE` (implicit `Europe/Chisinau`).
 - Selectarea unui playlist nou începe importul. Modalul arată progresul; erorile operaționale apar în notificarea globală din colțul din dreapta jos, iar modalul rămâne disponibil pentru o nouă încercare. La succes se închide și aplicația deschide `/playlists/{id}`.
@@ -31,11 +32,25 @@ ENPS_WEB_PASSWORD=
 ENPS_WEB_DOMAIN=
 ENPS_WEB_TIMEZONE=Europe/Chisinau
 ENPS_WEB_TIMEOUT=20
+ENPS_SCHEDULED_MAX_PLAYLISTS_PER_RUN=2
+ENPS_SCHEDULED_REQUEST_DELAY_MS=750
+ENPS_SCHEDULED_BATCH_INTERVAL_MINUTES=5
+ENPS_SCHEDULED_RETRY_DELAY_MINUTES=15
 ```
 
 După schimbarea configurării, se poate rula `php artisan config:clear` dacă aplicația folosește config cache. Domeniul poate fi dedus din numele utilizatorului.
 
-Cererile ENPS se fac exclusiv din backend. Tokenurile și cookie-urile sunt păstrate criptat în sesiunea Laravel; parola, tokenurile și răspunsul brut nu se expun browserului și nu se scriu în loguri. Sesiunea lipsă sau expirată este refăcută la acțiunea explicită: catalogul se poate reconecta, iar **Refresh playlist** verifică sesiunea și se autentifică din nou dacă lipsește ori a expirat. Nu se face autentificare automată doar prin deschiderea paginii `/playlists`.
+Cererile ENPS se fac exclusiv din backend. Tokenurile și cookie-urile sunt păstrate criptat în sesiunea Laravel; parola, tokenurile și răspunsul brut nu se expun browserului și nu se scriu în loguri. Cererea catalogului din **Astăzi** este pornită după autentificare, la afișarea paginii principale, este limitată prin lock și cache zilnic și nu cere conținutul playlisturilor. La expirarea sesiunii, catalogul, importul manual și **Refresh playlist** încearcă automat reconectarea de cel mult două ori; instrucțiunea de reconectare manuală apare numai după eșecul ambelor încercări.
+
+## Importul programat și protejarea ENPS
+
+Laravel înregistrează comanda `enps:sync-scheduled-playlists` să ruleze la fiecare minut. Comanda nu contactează ENPS înainte de ora salvată în Setări și se oprește după ce verificarea zilei este completă. Dacă ora a trecut cât timp serverul era oprit sau în standby, următoarea pornire a schedulerului verifică data ultimei reușite și recuperează importul.
+
+Pe serverul Windows se configurează o sarcină în Task Scheduler care invocă `php artisan schedule:run` o dată pe minut și pornește la startup; se activează setarea de lansare cât mai curând după o execuție ratată. Nu este necesar un serviciu Windows Plasma separat sau un worker Laravel permanent. Serviciile de runtime PHP/MySQL trebuie să fie pornite și contul sarcinii trebuie să poată citi aplicația, baza de date și să acceseze ENPS.
+
+Sincronizarea se autentifică o singură dată pe tură, procesează playlisturile secvențial și folosește același lock și aceeași deduplicare după baza de date, cale și GUID ENPS ca importul manual. Sunt eligibile titlurile configurate cu `workAt` de azi sau din viitor; datele absente/invalide sunt excluse ca să nu fie importat accidental un playlist vechi. Se importă cel mult două playlisturi pe tură (limita superioară este cinci), cu minimum 250 ms între cererile HTTP programate (750 ms implicit) și minimum cinci minute între loturi. O eroare amână reîncercarea cu 15 minute. Valorile sunt configurabile prin `.env`; o modificare cere `php artisan config:clear` dacă aplicația folosește config cache.
+
+O verificare zilnică finalizată nu reinteroghează catalogul până la următoarea zi programată. Edițiile create după verificarea zilei vor fi găsite la următoarea rundă zilnică. Importul automat nu face refresh pentru playlisturile deja existente.
 
 ## Contractul ENPS și adaptorul
 
@@ -170,6 +185,8 @@ Corecția a fost verificată cu textul real „MAIA LA HELSINKI” din snapshotu
 | Responsabilitate | Fișiere principale |
 |---|---|
 | Client, sesiune și contract ENPS, extragere MOS | `app/Services/Enps/EnpsWebClient.php`, `EnpsWebSession.php`, `EnpsWebException.php`, `EnpsBasicContent.php` |
+| Import comun manual/automat, programare, setări și starea jobului | `app/Services/Enps/EnpsPlaylistImportService.php`, `EnpsScheduledPlaylistSync.php`, `EnpsScheduledPlaylistSettings.php`, `app/Console/Commands/SyncScheduledEnpsPlaylists.php`, `app/Http/Controllers/EnpsScheduledPlaylistSettingsController.php` |
+| Import comun manual/automat, programare, setări și starea jobului | `app/Services/Enps/EnpsPlaylistImportService.php`, `EnpsScheduledPlaylistSync.php`, `EnpsScheduledPlaylistSettings.php`, `app/Console/Commands/SyncScheduledEnpsPlaylists.php` |
 | Persistență BasicContent pe element | `app/Models/PlaylistEnpsItem.php`, `app/Services/Playlists/EnpsPlaylistItems.php`, migrarea `create_playlist_enps_items` |
 | Adaptare ENPS, import comun, snapshot, excluderi | `app/Services/Playlists/EnpsPlaylistAdapter.php`, `PlaylistImporter.php`, `PlaylistSourceStorage.php`, `PlaylistTitleExclusions.php` |
 | Rutare și acțiuni backend | `app/Http/Controllers/EnpsPlaylistImportController.php`, `PlaylistsController.php`, `routes/web.php` |
@@ -178,12 +195,22 @@ Corecția a fost verificată cu textul real „MAIA LA HELSINKI” din snapshotu
 | Rânduri și text articol | `resources/js/Components/Articles/PlaylistArticleSidebar.tsx`, `ArticleWorkspace.tsx`, `ArticleTextContent.tsx`, `ArticleMosContent.tsx`, `resources/js/types/index.d.ts` |
 | Acoperire automată | `tests/Feature/EnpsPlaylistImportTest.php`, `EnpsPlaylistBasicContentTest.php`, `EnpsWebIntegrationTest.php`, `PlaylistParsingRefreshTest.php` |
 
+## Citirea playlisturilor OnAir de către LB-Portal
+
+LB-Portal cere snapshotul prin endpointul backend `POST /api/lb-portal/onair/playlist`, cu Bearer key-ul receiverului configurat și criptat în Plasma. Cererea conține titlul ENPS configurat pe proiectul LB-Portal, nu ID-ul intern al proiectului. Plasma verifică cheia în timp constant și acceptă doar titluri configurate pentru import. Pentru o emisiune din programul zilei, Plasma citește catalogul ENPS și importă/actualizează numai ediția solicitată, apoi returnează story-urile și grafica MOS; accesările repetate în fereastra de cinci minute reutilizează ediția locală. În zilele în care titlul nu este programat, Plasma returnează ultima ediție locală fără acces la ENPS. Snapshotul nu include credențiale, sesiune, imagini sau text editorial ENPS, iar răspunsul este marcat `no-store`. ID-urile interne rămân locale fiecărei aplicații.
+
+Setează URL-ul Plasma în configurația OnAir LB-Portal și titlul sursei pe fiecare proiect care folosește Plasma. Pentru acces din alt host, folosește HTTPS cu certificat valid: cheia de acces este secretă și nu trebuie transmisă necriptat pe rețea. Contractul complet este în [documentația pereche](lb-portal-mos-play.md#sincronizarea-playlisturilor-enps-pentru-onair).
+
 ## Verificare
 
 Rulează testele relevante după orice schimbare a acestui flux și compilarea frontendului după schimbări de interfață:
 
+Verificarea contractului server-to-server cu LB-Portal: testele Laravel dedicate sunt în `tests/Feature/LBPortalOnAirPlaylistTest.php`. În mediul de implementare PHPUnit nu a pornit deoarece lipsește `vendor/autoload.php`; controllerul, providerul și testul au trecut `php -l`. Testele unitare și compilarea TypeScript/Vite/Electron pentru partea LB-Portal au trecut; packaging-ul Windows a fost oprit de DNS indisponibil pentru `github.com`. Aceste probe simulate nu verifică conectarea reală la ENPS.
+
 ```powershell
 php artisan test --filter=EnpsPlaylistImportTest
+php artisan test --filter=EnpsScheduledPlaylistSettingsTest
+php artisan test --filter=EnpsScheduledPlaylistSyncTest
 php artisan test --filter=EnpsPlaylistBasicContentTest
 php artisan test --filter=EnpsWebIntegrationTest
 php artisan test --filter=PlaylistParsingRefreshTest

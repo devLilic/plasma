@@ -15,7 +15,7 @@ type EnpsPlaylist = {
 
 type ExistingPlaylist = {id: number; title: string; url: string};
 type ImportedPlaylist = {id: number; title: string; url: string};
-type Props = {isOpen: boolean; onClose: () => void};
+type Props = {isOpen: boolean; onClose: () => void; initialSearch?: string};
 
 const newRequestId = () => globalThis.crypto?.randomUUID?.() ?? 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, character => {
     const random = Math.floor(Math.random() * 16);
@@ -31,7 +31,7 @@ const requestError = (reason: unknown, fallback: string) => {
     return reason.response ? `${fallback} (HTTP ${reason.response.status}).` : fallback;
 };
 
-const EnpsPlaylistImportDialog = ({isOpen, onClose}: Props) => {
+const EnpsPlaylistImportDialog = ({isOpen, onClose, initialSearch = ''}: Props) => {
     const [playlists, setPlaylists] = useState<EnpsPlaylist[]>([]);
     const [loading, setLoading] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
@@ -50,7 +50,7 @@ const EnpsPlaylistImportDialog = ({isOpen, onClose}: Props) => {
         setError(null);
         setDuplicate(null);
         setSelected(null);
-        setSearch('');
+        setSearch(initialSearch);
         axios.post<{playlists: EnpsPlaylist[]; user?: string | null}>(route('playlists.enps.catalog'))
             .then(response => {
                 if (!cancelled) setPlaylists(response.data.playlists ?? []);
@@ -62,7 +62,7 @@ const EnpsPlaylistImportDialog = ({isOpen, onClose}: Props) => {
                 if (!cancelled) setLoading(false);
             });
         return () => {cancelled = true;};
-    }, [isOpen]);
+    }, [isOpen, initialSearch]);
 
     const refreshCatalog = async () => {
         if (refreshing || importing) return;
@@ -183,7 +183,7 @@ const EnpsPlaylistImportDialog = ({isOpen, onClose}: Props) => {
                                                     {importing && selected?.guid === playlist.guid && <span role="status" className="shrink-0 text-xs font-semibold text-[#286ee7]">Se importă…</span>}
                                                 </button>
                                             </li>)}
-                                        </ul> : <p className="px-5 py-10 text-center text-sm text-[#7c899d]">{playlists.length ? 'Nu există rezultate pentru această căutare.' : 'ENPS nu a returnat playlisturi.'}</p>}
+                                        </ul> : <p className="px-5 py-10 text-center text-sm text-[#7c899d]">{playlists.length ? 'Nu există rezultate pentru această căutare.' : 'Nu există playlisturi ENPS cu denumirile configurate în Setări.'}</p>}
                                     </div>}
                                 </>
                             )}

@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -30,13 +31,14 @@ class EnpsPlaylistImportTest extends TestCase
         $this->actingAs(User::factory()->create());
     }
 
-    public function test_page_load_never_contacts_enps_and_catalog_requires_authentication(): void
+    public function test_server_rendered_page_does_not_contact_enps_and_catalog_requires_authentication(): void
     {
         Http::fake();
         $this->get('/playlists')->assertOk();
         Http::assertNothingSent();
         auth()->logout();
         $this->postJson('/playlists/enps/catalog')->assertUnauthorized();
+        $this->postJson('/playlists/enps/today-catalog')->assertUnauthorized();
         $this->postJson('/playlists/enps/import')->assertUnauthorized();
     }
 
@@ -225,6 +227,7 @@ class EnpsPlaylistImportTest extends TestCase
     public function test_catalog_connects_from_env_configuration_only_when_opened(): void
     {
         config(['services.enps.url' => 'http://enps.test/web/', 'services.enps.username' => 'test', 'services.enps.password' => 'secret-password', 'services.enps.domain' => '']);
+        app(\App\Services\Enps\EnpsScheduledPlaylistSettings::class)->saveImportSettings(['Jurnal'], '04:00');
         Http::fake(function (Request $request) {
             if ($request->url() === 'http://enps.test/web/') {
                 return Http::response('<script>var serverConfig={"serviceAddress":"http://enps.test/json"};</script>');
@@ -244,6 +247,66 @@ class EnpsPlaylistImportTest extends TestCase
         $this->postJson('/playlists/enps/catalog')->assertOk()->assertJsonPath('playlists.0.title', 'Jurnal')->assertDontSee('login-secret')->assertDontSee('secret-password');
         $this->assertNotNull(session('enps_web.tokens'));
         Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/api/Logon'));
+    }
+
+    public function test_today_catalog_fetches_only_configured_todays_lists_and_caches_without_reading_playlist_content(): void
+    {
+        Cache::flush();
+        config(['services.enps.url' => 'http://enps.test/web/', 'services.enps.username' => 'test-user', 'services.enps.password' => 'private-password', 'services.enps.domain' => '', 'services.enps.timezone' => 'Europe/Chisinau']);
+        $settings = app(\App\Services\Enps\EnpsScheduledPlaylistSettings::class);
+        $settings->saveImportSettings(['Jurnal', 'Sport'], '04:00');
+        $lineup = array_fill_keys(array_map('strval', \App\Services\Enps\EnpsScheduledPlaylistSettings::WEEKDAYS), []);
+        $lineup[(string) now('Europe/Chisinau')->isoWeekday()] = ['Jurnal', 'Sport'];
+        $settings->saveWeekdayLineups($lineup);
+        $today = now('Europe/Chisinau')->format('Y-m-d');
+        $todayFormatted = now('Europe/Chisinau')->format('d.m.Y');
+        $existing = Playlist::create([
+            'title' => "Jurnal [{$todayFormatted}, 13:00]",
+            'source_type' => 'enps',
+            'source_enps_database' => 'NEWS',
+            'source_enps_path' => 'P_NEWS\\W\\jurnal',
+            'source_enps_guid' => 'jurnal-guid',
+            'source_enps_work_at' => "{$todayFormatted}, 13:00",
+        ]);
+
+        Http::fake(function (Request $request) use ($today) {
+            if ($request->url() === 'http://enps.test/web/') {
+                return Http::response('<script>var serverConfig={"serviceAddress":"http://enps.test/json"};</script>');
+            }
+            if (str_ends_with($request->url(), '/api/IsAlive') || str_ends_with($request->url(), '/api/Ping')) {
+                return Http::response(['status' => true]);
+            }
+            if (str_ends_with($request->url(), '/api/Logon')) {
+                return Http::response(['UserID' => 'TEST', 'HomeDatabase' => 'NEWS', 'HomeProgram' => 'NEWS'], 200, ['X-ENPS-TOKEN' => 'login-token']);
+            }
+            if (str_contains($request->url(), '/api/GlobalTables')) {
+                return Http::response([]);
+            }
+            if (str_ends_with($request->url(), '/api/Lists')) {
+                return Http::response(['Records' => [
+                    ['ListData' => ['Title' => 'Jurnal', 'Guid' => 'jurnal-guid', 'Path' => 'P_NEWS\\W\\jurnal', 'Type' => 2, 'WorkDate' => $today, 'WorkTime' => '13:00']],
+                    ['ListData' => ['Title' => 'Sport', 'Guid' => 'sport-guid', 'Path' => 'P_NEWS\\W\\sport', 'Type' => 2, 'WorkDate' => $today, 'WorkTime' => '19:00']],
+                    ['ListData' => ['Title' => 'Jurnal', 'Guid' => 'tomorrow-guid', 'Path' => 'P_NEWS\\W\\tomorrow', 'Type' => 2, 'WorkDate' => now('Europe/Chisinau')->addDay()->format('Y-m-d'), 'WorkTime' => '13:00']],
+                    ['ListData' => ['Title' => 'conserve', 'Guid' => 'excluded-guid', 'Path' => 'P_NEWS\\W\\conserve', 'Type' => 2, 'WorkDate' => $today, 'WorkTime' => '20:00']],
+                ]]);
+            }
+
+            return Http::response([], 404);
+        });
+
+        $catalogResponse = $this->postJson(route('playlists.enps.today-catalog'));
+        $this->assertSame(200, $catalogResponse->status(), $catalogResponse->content());
+        $catalogResponse
+            ->assertOk()
+            ->assertJsonCount(2, 'playlists')
+            ->assertJsonPath('playlists.0.title', 'Jurnal')
+            ->assertJsonPath('playlists.0.existingPlaylist.id', $existing->id)
+            ->assertJsonPath('playlists.1.title', 'Sport')
+            ->assertJsonPath('playlists.1.existingPlaylist', null);
+
+        $this->postJson(route('playlists.enps.today-catalog'))->assertOk()->assertJsonCount(2, 'playlists');
+        $this->assertSame(1, Http::recorded(fn (Request $request) => str_ends_with($request->url(), '/api/Lists'))->count());
+        $this->assertSame(0, Http::recorded(fn (Request $request) => str_contains($request->url(), '/api/RundownContent') || str_contains($request->url(), '/api/BasicContent'))->count());
     }
 
     public function test_incomplete_configuration_and_transport_timeout_are_safe(): void
@@ -270,6 +333,7 @@ class EnpsPlaylistImportTest extends TestCase
         $playlist = Playlist::findOrFail($response->json('playlist.id'));
         $this->assertSame('enps', $playlist->source_type);
         $this->assertSame('NEWS', $playlist->source_enps_database);
+        $this->assertNotNull($playlist->source_enps_last_accessed_at);
         $this->assertSame(2, $playlist->articles()->count());
         $this->assertSame($image->id, $playlist->articles()->orderBy('playlist_order')->first()->image_id);
         $this->assertSame(['INTRO', 'SNC', 'OFF'], $playlist->articles()->orderBy('playlist_order')->first()->article_types);
@@ -334,14 +398,63 @@ class EnpsPlaylistImportTest extends TestCase
         Http::assertSentCount(10);
     }
 
-    public function test_expired_and_foreign_sessions_never_create_a_playlist(): void
+    public function test_catalog_automatically_reconnects_an_expired_session(): void
+    {
+        config(['services.enps.url' => 'http://enps.test/web/', 'services.enps.username' => 'test-user', 'services.enps.password' => 'private-password']);
+        app(\App\Services\Enps\EnpsScheduledPlaylistSettings::class)->saveImportSettings(['Jurnal nou'], '04:00');
+        $this->activeSession();
+        $pingCount = 0;
+        Http::fake(function (Request $request) use (&$pingCount) {
+            if ($request->url() === 'http://enps.test/web/') {
+                return Http::response('<script>var serverConfig={"serviceAddress":"http://enps.test/json"};</script>');
+            }
+            if (str_ends_with($request->url(), '/api/IsAlive')) return Http::response(['status' => true]);
+            if (str_ends_with($request->url(), '/api/Logon')) return Http::response(['UserID' => 'TEST', 'HomeDatabase' => 'NEWS', 'HomeProgram' => 'NEWS'], 200, ['X-ENPS-TOKEN' => 'new-session-token']);
+            if (str_ends_with($request->url(), '/api/Ping')) {
+                $pingCount++;
+
+                return $pingCount === 1 ? Http::response([], 401) : Http::response(['status' => true]);
+            }
+            if (str_ends_with($request->url(), '/api/GlobalTables')) return Http::response([]);
+            if (str_ends_with($request->url(), '/api/Lists')) return Http::response(['Records' => [['ListData' => ['Title' => 'Jurnal nou', 'Guid' => 'new-guid', 'Path' => 'P_NEWS\\W', 'Type' => 2]]]]);
+
+            return Http::response([], 404);
+        });
+
+        $this->postJson('/playlists/enps/catalog', ['refresh' => true])
+            ->assertOk()
+            ->assertJsonPath('playlists.0.title', 'Jurnal nou');
+        $this->assertSame(1, Http::recorded(fn (Request $request) => str_ends_with($request->url(), '/api/Logon'))->count());
+        $this->assertNotNull(session('enps_web.tokens'));
+    }
+
+    public function test_catalog_reports_manual_reconnect_only_after_two_automatic_attempts_fail(): void
+    {
+        config(['services.enps.url' => 'http://enps.test/web/', 'services.enps.username' => 'test-user', 'services.enps.password' => 'private-password']);
+        $this->activeSession();
+        Http::fake(function (Request $request) {
+            if (str_ends_with($request->url(), '/api/Ping')) return Http::response([], 401);
+            if ($request->url() === 'http://enps.test/web/') throw new ConnectionException('operation timed out');
+
+            return Http::response([], 404);
+        });
+
+        $this->postJson('/playlists/enps/catalog', ['refresh' => true])
+            ->assertServiceUnavailable()
+            ->assertJsonPath('error.kind', 'reconnect_failed')
+            ->assertJsonPath('error.message', 'Reconectarea automată la ENPS a eșuat după 2 încercări. Reîmprospătează manual conexiunea și încearcă din nou.');
+        $this->assertSame(2, Http::recorded(fn (Request $request) => $request->url() === 'http://enps.test/web/')->count());
+        $this->assertNull(session('enps_web.tokens'));
+    }
+
+    public function test_import_without_valid_configuration_never_creates_a_playlist_and_foreign_selection_is_rejected(): void
     {
         Http::fake(fn () => Http::response(['private' => 'never expose'], 401));
-        $this->postJson('/playlists/enps/import', $this->selection())->assertUnauthorized()->assertJsonPath('error.kind', 'expired');
+        $this->postJson('/playlists/enps/import', $this->selection())->assertUnprocessable()->assertJsonPath('error.kind', 'configuration');
         $this->activeSession();
         $this->postJson('/playlists/enps/import', ['guid' => 'foreign', 'path' => 'P_NEWS\\W'])->assertUnprocessable();
         Http::assertNothingSent();
-        $this->postJson('/playlists/enps/import', $this->selection())->assertUnauthorized()->assertJsonPath('error.kind', 'expired')->assertDontSee('never expose');
+        $this->postJson('/playlists/enps/import', $this->selection())->assertUnprocessable()->assertJsonPath('error.kind', 'configuration')->assertDontSee('never expose');
         $this->assertNull(session('enps_web.tokens'));
         $this->assertSame(0, Playlist::count());
     }
@@ -570,6 +683,7 @@ class EnpsPlaylistImportTest extends TestCase
             'source_enps_database' => 'NEWS',
             'source_enps_path' => 'P_NEWS\\W',
             'source_enps_guid' => 'guid',
+            'source_enps_last_accessed_at' => now()->subMinutes(6),
             'source_enps_snapshot_path' => $oldSnapshotPath,
         ]);
         $image = Image::create(['url' => 'library/preserved.jpg']);
@@ -610,9 +724,10 @@ class EnpsPlaylistImportTest extends TestCase
             return Http::response(['status' => true]);
         });
 
-        $this->post(route('playlists.refresh-parsing', $playlist))->assertRedirect(route('playlists.show', $playlist));
+        $this->post(route('playlists.refresh-parsing', $playlist), ['fromToday' => true])->assertRedirect(route('playlists.show', $playlist));
 
         $playlist->refresh();
+        $this->assertTrue($playlist->source_enps_last_accessed_at->greaterThan(now()->subMinute()));
         $this->assertSame(['VOT', 'MATERIAL', 'NOU'], $playlist->articles()->orderBy('playlist_order')->pluck('subtitle')->all());
         $this->assertSame('Introducere actualizată.', $playlist->articles()->where('subtitle', 'MATERIAL')->value('intro'));
         $this->assertSame($image->id, $playlist->articles()->where('subtitle', 'MATERIAL')->value('image_id'));
@@ -624,6 +739,27 @@ class EnpsPlaylistImportTest extends TestCase
         Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/api/Logon'));
         Http::assertSent(fn (Request $request) => str_contains($request->url(), '/api/RundownContent?') && str_contains($request->url(), 'returnText=true') && $request->hasHeader('X-ENPS-TOKEN', 'login-token'));
         Http::assertSentCount(11);
+    }
+
+    public function test_today_edition_open_skips_enps_when_the_playlist_was_accessed_within_five_minutes(): void
+    {
+        Http::fake();
+        $lastAccess = now()->subMinutes(4);
+        $playlist = Playlist::create([
+            'title' => 'Telejurnal weekend',
+            'source_type' => 'enps',
+            'source_enps_database' => 'NEWS',
+            'source_enps_path' => 'P_NEWS\\W',
+            'source_enps_guid' => 'weekend-guid',
+            'source_enps_last_accessed_at' => $lastAccess,
+        ]);
+
+        $this->post(route('playlists.refresh-parsing', $playlist), ['fromToday' => true])
+            ->assertRedirect(route('playlists.show', $playlist))
+            ->assertSessionHasNoErrors();
+
+        Http::assertNothingSent();
+        $this->assertSame($lastAccess->toDateTimeString(), $playlist->fresh()->source_enps_last_accessed_at->toDateTimeString());
     }
 
     public function test_refresh_reauthenticates_after_an_expired_enps_ping(): void
@@ -699,6 +835,7 @@ class EnpsPlaylistImportTest extends TestCase
 
     public function test_catalog_uses_active_session_and_reports_existing_imports_without_secrets(): void
     {
+        app(\App\Services\Enps\EnpsScheduledPlaylistSettings::class)->saveImportSettings(['Jurnal'], '04:00');
         $this->activeSession();
         Playlist::create(['title' => 'Local', 'source_type' => 'enps', 'source_enps_database' => 'NEWS', 'source_enps_path' => 'P_NEWS\\W', 'source_enps_guid' => 'guid']);
         Http::fake(function (Request $request) {
@@ -706,9 +843,9 @@ class EnpsPlaylistImportTest extends TestCase
                 return Http::response(['status' => true], 200, ['X-ENPS-TOKEN' => 'updated-secret']);
             }
 
-            return Http::response(['Records' => [['ListData' => ['Title' => 'Jurnal', 'Type' => 2, 'Path' => 'P_NEWS\\W', 'Guid' => 'guid']]]]);
+            return Http::response(['Records' => collect(['Jurnal', 'conserve', 'contacte'])->map(fn ($title, $index) => ['ListData' => ['Title' => $title, 'Type' => 2, 'Path' => 'P_NEWS\\W', 'Guid' => $index === 0 ? 'guid' : 'other-'.$index]])->all()]);
         });
-        $this->postJson('/playlists/enps/catalog')->assertOk()->assertJsonPath('playlists.0.existingPlaylist.title', 'Local')->assertDontSee('secret');
+        $this->postJson('/playlists/enps/catalog')->assertOk()->assertJsonCount(1, 'playlists')->assertJsonPath('playlists.0.title', 'Jurnal')->assertJsonPath('playlists.0.existingPlaylist.title', 'Local')->assertDontSee('conserve')->assertDontSee('contacte')->assertDontSee('secret');
         Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/api/Logon'));
         Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/api/Lists') && $request->hasHeader('X-ENPS-TOKEN', 'updated-secret'));
     }

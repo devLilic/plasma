@@ -53,6 +53,19 @@ class LBPortalConnectionSettings
         return ['endpoint' => "http://{$settings['host']}:{$settings['port']}", 'accessKey' => $accessKey, 'timeoutMs' => 5000];
     }
 
+    public function authorizes(?string $accessKey): bool
+    {
+        if (! is_string($accessKey) || $accessKey === '') return false;
+        try {
+            $settings = $this->stored();
+            if (empty($settings['encryptedAccessKey'])) return false;
+            $expected = Crypt::decryptString($settings['encryptedAccessKey']);
+            return hash_equals($expected, $accessKey);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
     public function save(string $host, int $port, ?string $accessKey, bool $clearAccessKey = false): void
     {
         $host = trim($host);

@@ -200,6 +200,9 @@
         @apply mx-auto w-full max-w-[1440px] px-4 pb-28 pt-6 sm:px-6 lg:px-8 lg:pb-12 lg:pt-8;
     }
 
+    .playlist-index-page.ios-page { padding-top: 12px; }
+    .playlist-index-page .ios-page-header { margin-bottom: 12px; }
+
     .playlist-editor-page.ios-page { max-width: none; padding-top: 12px; padding-inline: clamp(12px, 1.8vw, 32px); }
 
     .ios-page-header {

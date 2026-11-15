@@ -5,6 +5,7 @@ use App\Http\Controllers\API\V1\ImagesController;
 use App\Http\Controllers\API\V1\PlaylistController;
 use App\Http\Controllers\API\V1\TagsController;
 use App\Http\Controllers\ArticleController;
+use App\Http\Controllers\API\V1\LBPortalOnAirPlaylistController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -22,6 +23,8 @@ use Illuminate\Support\Facades\Route;
 Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
     return $request->user();
 });
+
+Route::post('/lb-portal/onair/playlist', LBPortalOnAirPlaylistController::class)->middleware('throttle:12,1');
 
 Route::prefix('/v1')->middleware('auth:sanctum')->group(function () {
     Route::get('/images/search', [ImagesController::class, 'search']);

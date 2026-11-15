@@ -17,7 +17,9 @@ class EnpsWebClient
 
     private ?string $serviceAddress;
 
-    public function __construct(?array $cookies = null, ?string $serviceAddress = null)
+    private ?int $lastRequestStartedAt = null;
+
+    public function __construct(?array $cookies = null, ?string $serviceAddress = null, private readonly int $minimumRequestIntervalMilliseconds = 0)
     {
         $this->cookies = new CookieJar(false, $cookies ?? []);
         $this->serviceAddress = $serviceAddress;
@@ -211,6 +213,15 @@ class EnpsWebClient
         ?array $tokens = null,
         bool $ignoreSessionTokens = false,
     ): Response {
+        if ($this->minimumRequestIntervalMilliseconds > 0 && $this->lastRequestStartedAt !== null) {
+            $elapsedMilliseconds = (hrtime(true) - $this->lastRequestStartedAt) / 1_000_000;
+            $remainingMilliseconds = $this->minimumRequestIntervalMilliseconds - $elapsedMilliseconds;
+            if ($remainingMilliseconds > 0) {
+                usleep((int) ceil($remainingMilliseconds * 1000));
+            }
+        }
+        $this->lastRequestStartedAt = hrtime(true);
+
         $request = $this->http()->withOptions(['cookies' => $this->cookies]);
         if (! $ignoreSessionTokens && $tokens !== null) {
             $headers = ['X-ENPS-TOKEN' => $tokens['nom']];

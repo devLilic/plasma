@@ -11,7 +11,7 @@ new Function('module', 'exports', compiled)(loadedModule, loadedModule.exports);
 const {ENPS_PLAYLIST_QUICK_FILTERS, filterEnpsPlaylists} = loadedModule.exports;
 
 test('ENPS quick filters contain the preset search values', () => {
-    assert.deepEqual(ENPS_PLAYLIST_QUICK_FILTERS, ['1300', '1900', 'sport', 'weekend', 'Retrospectiva', 'Impact Global']);
+    assert.deepEqual(ENPS_PLAYLIST_QUICK_FILTERS, ['1300', '1900', 'sport', 'weekend', 'Retrospectiva']);
 });
 
 test('ENPS playlist filtering is case-insensitive and matches titles partially', () => {
