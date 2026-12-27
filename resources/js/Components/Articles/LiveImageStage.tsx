@@ -1,10 +1,11 @@
-import {ArrowPathIcon, EyeSlashIcon, SignalIcon} from '@heroicons/react/24/outline';
+import {ArrowPathIcon, DocumentTextIcon, EyeSlashIcon, SignalIcon, TrashIcon} from '@heroicons/react/24/outline';
 import {Article} from '@/types';
 import ImageWithLoader from '@/Components/UI/ImageWithLoader';
 import ImageEditorContent from '@/Components/Dialogs/ImageEditor/ImageEditorContent';
 import AdjacentArticleButton from '@/Components/Articles/AdjacentArticleButton';
 import {introPreview} from '@/Utils/editorialText';
-import {ReactNode} from 'react';
+import {ReactNode, useEffect, useState} from 'react';
+import LiveSourceText from '@/Components/Articles/LiveSourceText';
 
 export interface ViewerTransform {brightness: number; contrast: number; saturation: number; zoom: number; panX: number; panY: number; flipX: boolean}
 export interface ViewerState {
@@ -21,6 +22,7 @@ export const defaultViewerTransform: ViewerTransform = {brightness: 100, contras
 
 interface LiveImageStageProps {
     article: Article | null
+    onDelete: () => void
     playlistToggle?: ReactNode
     previousArticle?: Article | null
     nextArticle?: Article | null
@@ -39,7 +41,9 @@ interface LiveImageStageProps {
     onTransformChange: (transform: ViewerTransform) => void
 }
 
-export function LiveImageStage({article, playlistToggle, previousArticle = null, nextArticle = null, previousDisabled, nextDisabled, onPrevious, onNext, viewer, viewerBusy, viewerError, onRefreshViewer, onShow, onShowDefault, onHide, transform, onTransformChange}: LiveImageStageProps) {
+export function LiveImageStage({article, onDelete, playlistToggle, previousArticle = null, nextArticle = null, previousDisabled, nextDisabled, onPrevious, onNext, viewer, viewerBusy, viewerError, onRefreshViewer, onShow, onShowDefault, onHide, transform, onTransformChange}: LiveImageStageProps) {
+    const [sourceOpen, setSourceOpen] = useState(false);
+    useEffect(() => setSourceOpen(false), [article?.id]);
     if (!article) return <section className="ios-card live-stage-empty"><p className="ios-eyebrow">PLASMA · PREVIEW</p><h2>Alege un material din playlist</h2><p>Selecția pregătită nu trimite comenzi către PlasmaViewer.</p></section>;
     const image = article.image;
     const defaultImage = !image ? viewer?.defaultImage : null;
@@ -107,13 +111,18 @@ export function LiveImageStage({article, playlistToggle, previousArticle = null,
         <p>{intro}</p>
     </div> : null;
 
-    return <section className="ios-card live-image-stage" aria-label="Preview și ieșire Plasma">
+    return <section className={`ios-card live-image-stage${sourceOpen ? ' is-source-open' : ''}`} aria-label="Preview și ieșire Plasma">
         <header className="live-stage-header"><div className="min-w-0"><p className="ios-eyebrow">PLASMA · CANDIDAT PENTRU IEȘIRE</p><h2 title={article.subtitle || article.title || article.technical_title}>#{article.playlist_order} {article.subtitle || article.title || article.technical_title}</h2></div>
-            <div className="live-stage-nav"><button type="button" aria-label="Reîncarcă starea PlasmaViewer" title="Reîncarcă starea PlasmaViewer" onClick={onRefreshViewer} disabled={viewerBusy}><ArrowPathIcon className="h-4 w-4"/></button></div>
+            <div className="live-stage-nav">
+                <button type="button" className="live-stage-action source" aria-label={sourceOpen ? 'Ascunde textul integral' : 'Arată textul integral'} title={sourceOpen ? 'Ascunde textul integral' : 'Arată textul integral'} aria-expanded={sourceOpen} aria-controls={sourceOpen ? 'live-source-text' : undefined} onClick={() => setSourceOpen(open => !open)}><DocumentTextIcon/></button>
+                <button type="button" className="live-stage-action refresh" aria-label="Reîncarcă starea PlasmaViewer" title="Reîncarcă starea PlasmaViewer" onClick={onRefreshViewer} disabled={viewerBusy}><ArrowPathIcon/></button>
+                <button type="button" className="live-stage-action delete" onClick={onDelete} aria-label="Șterge materialul" title="Șterge materialul"><TrashIcon/></button>
+            </div>
         </header>
+        {sourceOpen && <LiveSourceText key={article.id} articleId={article.id} mosObjects={article.mos_objects}/>}
         {viewerError && <p className="live-stage-error" role="alert">{viewerError}</p>}
         {viewer?.error && <p className="live-stage-error" role="alert">{viewer.error}</p>}
-        <ImageEditorContent article={article} initialTab="plasma" operatorMode operatorLeadingAction={playlistToggle} plasmaContent={plasmaContent} internetContent={internetContent} onImageSelected={() => undefined}/>
+        <ImageEditorContent article={article} initialTab="plasma" operatorMode compactLibrary operatorLeadingAction={playlistToggle} plasmaContent={plasmaContent} internetContent={internetContent} onImageSelected={() => undefined}/>
     </section>;
 }
 

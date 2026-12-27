@@ -63,7 +63,7 @@ class ArticleMosTimeline
         // A title graphic is the story's visual heading, so keep the first
         // title from the ENPS MOS list at the start even when it has no text match.
         foreach ($objects as $object) {
-            if ($this->isVoxGraphic($object) || ! $this->hasPopulatedTitleField($object)) {
+            if ($this->isVoxGraphic($object) || $this->isNameGraphic($object) || ! $this->hasPopulatedTitleField($object)) {
                 continue;
             }
 
@@ -147,23 +147,12 @@ class ArticleMosTimeline
         $lines = explode("\n", $text);
         $events = [];
         $seenTitles = [];
-        $speakerOccurrences = [];
-        $insideVox = false;
         $offset = 0;
         foreach ($lines as $index => $line) {
             $trimmed = trim($line);
-            if (preg_match('/^(VOX(?:URI|[- ]URI)?)\b/iu', $trimmed, $vox)) {
-                $insideVox = true;
-                $count = $this->normalized($vox[1]) === 'vox' ? 1 : null;
-                if (preg_match('/^VOX(?:URI|[- ]URI)?[ \t]+[x×][ \t]*(\d+)\b/iu', $trimmed, $number)
-                    || preg_match('/^VOX(?:URI|[- ]URI)[ \t]*:?[ \t]+(\d+)\b/iu', $trimmed, $number)) {
-                    $count = max(1, (int) $number[1]);
-                }
-                $events[] = ['kind' => 'vox', 'position' => $offset, 'sourceLine' => $index, 'count' => $count, 'object' => null, 'snippet' => ''];
-            } elseif ($this->isVoxBoundary($trimmed)) {
-                $insideVox = false;
-            }
-            if ($insideVox) {
+            // Find graphic attributions first. VOX markers are interpreted in a
+            // separate pass after the positions of the graphics are known.
+            if (preg_match('/^(?:VOX(?:URI|[- ]URI)?\b|(?:REPORTER|IMAGINE|IMAGINI|MONTAJ|EDITOR|REDACTOR|OPERATOR)[ \t]*:)/iu', $trimmed)) {
                 $offset += strlen($line) + 1;
                 continue;
             }
@@ -265,10 +254,8 @@ class ArticleMosTimeline
                         $equivalentObjects[] = $object;
                     }
                 }
-                $occurrence = $speakerOccurrences[$key] ?? 0;
                 $candidate = $speakerCandidates[$key];
-                $object = $equivalentObjects[min($occurrence, count($equivalentObjects) - 1)] ?? $candidate['object'];
-                $speakerOccurrences[$key] = $occurrence + 1;
+                $object = $equivalentObjects[0] ?? $candidate['object'];
                 $name = null;
                 foreach ($object['editableObjects'] as $field) {
                     if (in_array($this->normalized($field['name']), ['nume', 'name'], true)) {
@@ -280,91 +267,87 @@ class ArticleMosTimeline
                 }
                 $match = $name ?? $candidate['match'];
                 $events[] = ['kind' => 'mos', 'position' => $offset + $match['start'], 'sourceLine' => $index, 'count' => null,
-                    'object' => $object, 'snippet' => $this->speechStart($lines, $index, $match['end'], $object, $objects)];
+                    'object' => $object, 'snippet' => '', 'speakerKey' => $key,
+                    'equivalentObjects' => $equivalentObjects, 'matchEnd' => $match['end'],
+                    'attribution' => $isCue || ($this->isSpeakerHeading($line, $match, $object) && $candidate['functionMatch'])];
             }
             $offset += strlen($line) + 1;
         }
         usort($events, fn ($a, $b) => $a['position'] <=> $b['position']);
+
+        return $this->mergeVoxMarkers($lines, $events, $objects);
+    }
+
+    /** Place VOX markers between the already located graphics, in text order. */
+    private function mergeVoxMarkers(array $lines, array $graphics, array $objects): array
+    {
+        $byLine = [];
+        foreach ($graphics as $graphic) {
+            $byLine[$graphic['sourceLine']][] = $graphic;
+        }
+        $events = [];
+        $speakerOccurrences = [];
+        $insideVox = false;
+        $offset = 0;
+        foreach ($lines as $index => $line) {
+            $trimmed = trim($line);
+            if (preg_match('/^(VOX(?:URI|[- ]URI)?)\b/iu', $trimmed, $vox)) {
+                $insideVox = true;
+                $count = $this->normalized($vox[1]) === 'vox' ? 1 : null;
+                if (preg_match('/^VOX(?:URI|[- ]URI)?[ \t]+[x×][ \t]*(\d+)\b/iu', $trimmed, $number)
+                    || preg_match('/^VOX(?:URI|[- ]URI)[ \t]*:?[ \t]+(\d+)\b/iu', $trimmed, $number)) {
+                    $count = max(1, (int) $number[1]);
+                }
+                $events[] = ['kind' => 'vox', 'position' => $offset, 'sourceLine' => $index, 'count' => $count, 'object' => null, 'snippet' => ''];
+            } else {
+                if ($this->isVoxBoundary($trimmed)) {
+                    $insideVox = false;
+                }
+                foreach ($byLine[$index] ?? [] as $graphic) {
+                    // A confirmed name and function (or an explicit cue) ends
+                    // a VOX even when ENPS omitted the next section label.
+                    // Bare mentions within VOX remain part of the VOX.
+                    if ($insideVox && ! ($graphic['attribution'] ?? false)) {
+                        continue;
+                    }
+                    if ($insideVox) {
+                        $graphic['recoveredFromVox'] = true;
+                    }
+                    if ($graphic['attribution'] ?? false) {
+                        $insideVox = false;
+                    }
+                    // Assign duplicate source commands only to accepted
+                    // attributions, so a name mentioned in VOX consumes none.
+                    if (isset($graphic['speakerKey'])) {
+                        $key = $graphic['speakerKey'];
+                        $occurrence = $speakerOccurrences[$key] ?? 0;
+                        $equivalent = $graphic['equivalentObjects'];
+                        $object = $equivalent[min($occurrence, count($equivalent) - 1)] ?? $graphic['object'];
+                        $speakerOccurrences[$key] = $occurrence + 1;
+                        $graphic['object'] = $object;
+                        $graphic['snippet'] = $this->speechStart($lines, $index, $graphic['matchEnd'], $object, $objects);
+                        unset($graphic['speakerKey'], $graphic['equivalentObjects'], $graphic['matchEnd']);
+                    }
+                    unset($graphic['attribution']);
+                    $events[] = $graphic;
+                }
+            }
+            $offset += strlen($line) + 1;
+        }
+
+        // One VOX card per interval between located graphics, even when
+        // editorial TEXT lines occur between its VOX markers.
         $grouped = [];
         foreach ($events as $event) {
             $last = array_key_last($grouped);
             if ($event['kind'] === 'vox' && $last !== null && $grouped[$last]['kind'] === 'vox') {
-                $between = implode("\n", array_slice($lines, $grouped[$last]['lastLine'] + 1, $event['sourceLine'] - $grouped[$last]['lastLine'] - 1));
-                if (! preg_match('/^(?:TEXT|INTRO|BETA|OFF|LIVE|STAND[ \t]*UP|SINCRON|SNC|PRIN[ \t]+TELEFON)\b/imu', $between)) {
-                    $grouped[$last]['count'] = $grouped[$last]['count'] === null || $event['count'] === null ? null : $grouped[$last]['count'] + $event['count'];
-                    $grouped[$last]['lastLine'] = $event['sourceLine'];
-                    continue;
-                }
-            }
-            $grouped[] = [...$event, 'lastLine' => $event['sourceLine']];
-        }
-
-        $sourceOrder = [];
-        foreach ($objects as $index => $object) {
-            $identity = $this->speakerKey($object) ?? $this->objectKey($object);
-            $sourceOrder[$identity] ??= $index;
-        }
-        $firstGraphicOccurrences = [];
-        $firstGraphicSlots = [];
-        $titleIdentities = [];
-        foreach ($objects as $object) {
-            if (! $this->isNameGraphic($object)
-                && array_filter($object['editableObjects'] ?? [], fn ($field) => EnpsBasicContent::editableRole($field['name'] ?? '') === 'title' && trim($field['value'] ?? '') !== '') !== []) {
-                $titleIdentities[$this->objectKey($object)] = true;
-            }
-        }
-        $seenGraphics = [];
-        foreach ($grouped as $index => $event) {
-            if ($event['kind'] !== 'mos') {
+                $grouped[$last]['count'] = $grouped[$last]['count'] === null || $event['count'] === null ? null : $grouped[$last]['count'] + $event['count'];
                 continue;
             }
-            $identity = $this->speakerKey($event['object']) ?? $this->objectKey($event['object']);
-            if (isset($seenGraphics[$identity])) {
-                continue;
-            }
-            $seenGraphics[$identity] = true;
-            $firstGraphicOccurrences[] = [$sourceOrder[$identity] ?? PHP_INT_MAX, $index, $event];
-            if (! isset($titleIdentities[$this->objectKey($event['object'])])) {
-                $firstGraphicSlots[] = $index;
-            }
-        }
-        sort($firstGraphicSlots);
-        usort($firstGraphicOccurrences, fn ($left, $right) => [$left[0], $left[1]] <=> [$right[0], $right[1]]);
-
-        $interstitialOccurrences = [];
-        foreach ($grouped as $index => $event) {
-            if ($event['kind'] === 'mos') {
-                $identity = $this->speakerKey($event['object']) ?? $this->objectKey($event['object']);
-                if (! isset($seenGraphics[$identity]) || ($firstGraphicOccurrences !== [] && in_array($index, array_column($firstGraphicOccurrences, 1), true))) {
-                    continue;
-                }
-            } elseif ($event['kind'] !== 'vox') {
-                continue;
-            }
-            $slot = count(array_filter($firstGraphicSlots, fn ($firstGraphicSlot) => $firstGraphicSlot < $index));
-            $interstitialOccurrences[$slot][] = [$index, $event];
-        }
-        foreach ($interstitialOccurrences as &$occurrences) {
-            usort($occurrences, fn ($left, $right) => $left[0] <=> $right[0]);
-        }
-        unset($occurrences);
-
-        $ordered = [];
-        $graphicSlot = 0;
-        foreach ($firstGraphicOccurrences as $entry) {
-            if (! isset($titleIdentities[$this->objectKey($entry[2]['object'])])) {
-                foreach ($interstitialOccurrences[$graphicSlot] ?? [] as [, $event]) {
-                    $ordered[] = $event;
-                }
-                $graphicSlot++;
-            }
-            $ordered[] = $entry[2];
-        }
-        foreach ($interstitialOccurrences[$graphicSlot] ?? [] as [, $event]) {
-            $ordered[] = $event;
+            $grouped[] = $event;
         }
 
-        return array_map(fn ($event) => array_diff_key($event, ['lastLine' => true]), $ordered);
+        return $grouped;
     }
 
     private function insideTitleMatch(array $match, array $titleMatches): bool
@@ -684,6 +667,13 @@ class ArticleMosTimeline
         $rangeSeparator = '(?:[-‐‑‒–—―]|\.{2,}|…)';
         $timecodeRange = $timecode.'[ \t]*'.$rangeSeparator.'[ \t]*'.$timecode;
         $tcPrefix = '(?:(?:T[ \t]*\.?[ \t]*C\.?|TC|TIMECODE)[ \t]*:?[ \t]*)';
+        // Normalize mixed ellipses so the existing technical cleaner can
+        // remove the complete range together with its media identifier.
+        $speechText = preg_replace(
+            '/^([ \t]*(?:TITRE[ \t]+)?(?:\d{3,}[ \t]+)?'.$tcPrefix.'?'.$timecode.')[ \t]*[.…]{2,}[ \t]*('.$timecode.')/imu',
+            '$1 - $2',
+            $speechText,
+        );
         $speechText = preg_replace('/^[ \t]*(?:\d+[ \t]+)?(?:TITRE|TC)\b[ \t]*:?[ \t]*(?=\d)/imu', 'T.C. ', $speechText);
         // Keep timecodes visible to cleanSpeech so it can trim matching quote
         // endpoints, while removing a media ID that precedes the timecode.

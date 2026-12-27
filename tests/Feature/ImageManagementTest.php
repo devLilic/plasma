@@ -155,6 +155,36 @@ class ImageManagementTest extends TestCase
         $this->assertTrue(app(ImageThumbnailService::class)->isValid($article->image->url));
     }
 
+    public function test_clipboard_image_is_cropped_and_attached_without_an_external_url(): void
+    {
+        $playlist = Playlist::create(['title' => 'Jurnal']);
+        $article = Article::create(['title' => 'Titlu', 'subtitle' => 'Subtitlu', 'article_type' => 'BETA', 'playlist_id' => $playlist->id, 'playlist_order' => 1]);
+        $file = UploadedFile::fake()->createWithContent('clipboard.jpg', $this->jpeg());
+
+        $this->post('/api/v1/crop/clipboard', ['data' => [
+            'image' => $file, 'section' => ['x' => 0, 'y' => 0, 'width' => 100, 'height' => 100],
+            'tags' => 'energie', 'article_id' => $article->id,
+        ]], ['Accept' => 'application/json'])->assertCreated()->assertJsonPath('sourceUrl', null);
+
+        $image = $article->refresh()->image;
+        $this->assertNotNull($image);
+        Storage::disk('images')->assertExists($image->url);
+        $this->assertTrue(app(ImageThumbnailService::class)->isValid($image->url));
+        $this->assertDatabaseHas('tags', ['title' => 'energie']);
+    }
+
+    public function test_clipboard_rejects_invalid_image_data(): void
+    {
+        $playlist = Playlist::create(['title' => 'Jurnal']);
+        $article = Article::create(['title' => 'Titlu', 'subtitle' => 'Subtitlu', 'article_type' => 'BETA', 'playlist_id' => $playlist->id, 'playlist_order' => 1]);
+        $this->post('/api/v1/crop/clipboard', ['data' => [
+            'image' => UploadedFile::fake()->createWithContent('bad.jpg', 'not an image'),
+            'section' => ['x' => 0, 'y' => 0, 'width' => 100, 'height' => 100], 'article_id' => $article->id,
+        ]], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('data.image');
+        $this->assertNull($article->refresh()->image_id);
+        $this->assertDatabaseCount('images', 0);
+    }
+
     private function jpeg(int $width = 1200, int $height = 675): string
     {
         $image = imagecreatetruecolor($width, $height);

@@ -70,6 +70,56 @@ class EnpsPlaylistImportTest extends TestCase
         $this->assertSame(['Text beta.'], $articles[0]->sections[1]['paragraphs']);
     }
 
+    public function test_custom_enps_segments_are_grouped_and_treated_as_beta(): void
+    {
+        $articles = app(EnpsPlaylistAdapter::class)->articles(['CollectionScripts' => [
+            ['ScriptOrder' => 1, 'RecordPointer' => ['ListData' => ['Title' => 'RO TREN CRACIUN MATINAL', 'Segment' => 'INTRO', 'BeginText' => 'INTRO: Introducere.']]],
+            ['ScriptOrder' => 2, 'RecordPointer' => ['ListData' => ['Title' => 'RO TREN CRACIUN MATINAL', 'Segment' => 'No comment', 'BeginText' => "NO COMMENT: Textul reportajului."]]],
+            ['ScriptOrder' => 3, 'RecordPointer' => ['ListData' => ['Title' => 'RO ALTA STIRE-INTRO', 'BeginText' => 'INTRO: Alt intro.']]],
+            ['ScriptOrder' => 4, 'RecordPointer' => ['ListData' => ['Title' => 'RO ALTA STIRE-INTERVIU SPECIAL', 'BeginText' => 'Text editorial fără marcaj.']]],
+            ['ScriptOrder' => 5, 'RecordPointer' => ['ListData' => ['Title' => 'RO STANDARD-OFF', 'BeginText' => 'OFF: Text off.']]],
+        ]]);
+
+        $this->assertCount(3, $articles);
+        $this->assertSame('RO TREN CRACIUN MATINAL', $articles[0]->technical_title);
+        $this->assertSame(['INTRO', 'BETA'], $articles[0]->types);
+        $this->assertSame(['INTRO', 'BETA'], array_column($articles[0]->sections, 'type'));
+        $this->assertSame(['Textul reportajului.'], $articles[0]->sections[1]['paragraphs']);
+        $this->assertSame(['INTRO', 'BETA'], $articles[1]->types);
+        $this->assertSame(['Text editorial fără marcaj.'], $articles[1]->sections[1]['paragraphs']);
+        $this->assertSame('OFF', $articles[2]->type);
+    }
+
+    public function test_any_unknown_segment_name_from_enps_properties_falls_back_to_beta(): void
+    {
+        foreach (['No comment', 'Reportaj special', 'Declarații directe'] as $label) {
+            $articles = app(EnpsPlaylistAdapter::class)->articles(['CollectionScripts' => [
+                ['ScriptOrder' => 1, 'RecordPointer' => ['ListData' => ['Title' => 'RO STIRE', 'Segment' => 'INTRO', 'BeginText' => 'INTRO: Introducere.']]],
+                ['ScriptOrder' => 2, 'RecordPointer' => [
+                    'ListData' => ['Title' => 'RO STIRE', 'BeginText' => "{$label}: Text editorial."],
+                    'ObjectProperties' => [['FieldName' => 'Segment', 'FieldValue' => $label]],
+                ]],
+            ]]);
+
+            $this->assertCount(1, $articles);
+            $this->assertSame(['INTRO', 'BETA'], $articles[0]->types);
+            $this->assertSame(['Text editorial.'], $articles[0]->sections[1]['paragraphs']);
+        }
+    }
+
+    public function test_standalone_custom_suffix_uses_beta_without_truncating_an_unconfirmed_title(): void
+    {
+        $articles = app(EnpsPlaylistAdapter::class)->articles(['CollectionScripts' => [[
+            'ScriptOrder' => 1, 'RecordPointer' => ['ListData' => [
+                'Title' => 'RO STIRE-REPORTAJ SPECIAL', 'BeginText' => 'Text editorial.',
+            ]],
+        ]]]);
+
+        $this->assertSame('RO STIRE-REPORTAJ SPECIAL', $articles[0]->technical_title);
+        $this->assertSame(['BETA'], $articles[0]->types);
+        $this->assertSame('BETA', $articles[0]->sections[0]['type']);
+    }
+
     public function test_adapter_groups_amb_off_compound_slug_as_one_off_story_and_keeps_mos_objects(): void
     {
         $mos = json_decode(file_get_contents(base_path('tests/Fixtures/enps/basic-content.json')), true, flags: JSON_THROW_ON_ERROR);
@@ -270,6 +320,9 @@ class EnpsPlaylistImportTest extends TestCase
         ]);
 
         Http::fake(function (Request $request) use ($today) {
+            if (str_contains($request->url(), '/api/RundownContent?') || str_contains($request->url(), '/api/BasicContent?')) {
+                return $this->enpsResponse($request, $this->payload());
+            }
             if ($request->url() === 'http://enps.test/web/') {
                 return Http::response('<script>var serverConfig={"serviceAddress":"http://enps.test/json"};</script>');
             }
@@ -307,6 +360,18 @@ class EnpsPlaylistImportTest extends TestCase
         $this->postJson(route('playlists.enps.today-catalog'))->assertOk()->assertJsonCount(2, 'playlists');
         $this->assertSame(1, Http::recorded(fn (Request $request) => str_ends_with($request->url(), '/api/Lists'))->count());
         $this->assertSame(0, Http::recorded(fn (Request $request) => str_contains($request->url(), '/api/RundownContent') || str_contains($request->url(), '/api/BasicContent'))->count());
+
+        $this->delete(route('playlists.destroy', $existing))->assertRedirect('/playlists');
+        $this->postJson(route('playlists.enps.today-catalog'))->assertOk()
+            ->assertJsonPath('playlists.0.existingPlaylist', null);
+        $this->post(route('playlists.refresh-parsing', $existing), ['fromToday' => true])
+            ->assertRedirect(route('playlists.index'));
+        $reimport = $this->postJson(route('playlists.enps.import'), [
+            'guid' => 'jurnal-guid', 'path' => 'P_NEWS\\W\\jurnal',
+        ])->assertCreated();
+        $this->assertNotSame($existing->id, $reimport->json('playlist.id'));
+        $this->postJson(route('playlists.enps.today-catalog'))->assertOk()
+            ->assertJsonPath('playlists.0.existingPlaylist.id', $reimport->json('playlist.id'));
     }
 
     public function test_incomplete_configuration_and_transport_timeout_are_safe(): void

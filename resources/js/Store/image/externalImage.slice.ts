@@ -3,6 +3,7 @@ import {CropImageWithTagsQuery, SelectedExternalImage} from '@/types';
 import {externalImagesApi} from '@/API/externalImages.api';
 import {articlesActions} from '@/Store/article/article.slice';
 import {imagesActions} from '@/Store/image/image.slice';
+import {PercentCrop} from 'react-image-crop';
 
 interface ExternalImageState {
     loading: boolean;
@@ -47,6 +48,18 @@ const externalImageSlice = createSlice({
         .addCase(cropExternalImage.rejected, (state, action) => {
             state.loading = false;
             state.error = (action.payload as string) ?? 'Imaginea nu a putut fi salvată.';
+        })
+        .addCase(cropClipboardImage.pending, state => {
+            state.loading = true;
+            state.error = null;
+        })
+        .addCase(cropClipboardImage.fulfilled, state => {
+            state.loading = false;
+            state.selected = emptySelection;
+        })
+        .addCase(cropClipboardImage.rejected, (state, action) => {
+            state.loading = false;
+            state.error = (action.payload as string) ?? 'Imaginea nu a putut fi salvată.';
         }),
 });
 
@@ -66,6 +79,21 @@ export const cropExternalImage = createAsyncThunk(
             const validationMessage = response?.errors?.['data.url']?.[0]
                 ?? response?.errors?.['data.section']?.[0];
             return rejectWithValue(validationMessage ?? response?.message ?? 'Imaginea nu a putut fi salvată.');
+        }
+    },
+);
+
+export const cropClipboardImage = createAsyncThunk(
+    'externalImages/cropClipboardImage',
+    async (query: {file: Blob; section: PercentCrop; tags: string; articleId: number}, {dispatch, rejectWithValue}) => {
+        try {
+            const image = await externalImagesApi.cropClipboard(query.file, query.section, query.tags, query.articleId);
+            dispatch(articlesActions.setLocalBackgroundImage({articleId: query.articleId, image}));
+            dispatch(imagesActions.upsertImage(image));
+            return image;
+        } catch (error: any) {
+            const response = error?.response?.data;
+            return rejectWithValue(response?.errors?.['data.image']?.[0] ?? response?.errors?.['data.section']?.[0] ?? response?.message ?? 'Imaginea nu a putut fi salvată.');
         }
     },
 );

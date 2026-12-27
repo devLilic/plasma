@@ -75,7 +75,13 @@ Route::middleware('auth')->group(function () {
         ->where(['playlist' => '[0-9]+']);
     Route::post('/playlists/{playlist}/refresh-parsing', [PlaylistsController::class, 'refreshParsing'])
         ->whereNumber('playlist')
+        ->missing(fn () => redirect()->route('playlists.index')->withErrors([
+            'playlist' => 'Playlistul a fost șters. Îl poți reimporta din lista Astăzi.',
+        ]))
         ->name('playlists.refresh-parsing');
+    Route::get('/articles/{article}/enps-source-text', function (\App\Models\Article $article, \App\Services\Articles\ArticleEnpsSourceText $source) {
+        return response()->json(['segments' => $source->forArticle($article)]);
+    })->whereNumber('article')->name('articles.enps-source-text');
     Route::post('/playlists/{playlist}/articles/{article}/refresh-mos', [PlaylistsController::class, 'refreshMos'])
         ->whereNumber('playlist')
         ->whereNumber('article')

@@ -1,9 +1,10 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {MosObject} from '@/types';
+import {isPlaybackSnapshot, mosPlaybackKey, reconcileMosPlayback, type MosPlaybackState, type PlasmaMosSourceIdentity, type PlasmaPlaybackSnapshot} from '@/Utils/mosPlaybackSnapshot';
 
 export type LBPortalStatus = 'loading' | 'ready' | 'unconfigured' | 'error';
 export type MosPlaybackAction = 'PLAY' | 'RESUME';
-export type MosPlaybackState = {onAir: boolean; sectionId: string | null};
+export type {MosPlaybackState} from '@/Utils/mosPlaybackSnapshot';
 
 interface PlaybackTimer {
     objectKey: string
@@ -67,9 +68,13 @@ export function useLBPortalController() {
     const [message, setMessage] = useState<string | null>(null);
     const [lastPlayedObjectKey, setLastPlayedObjectKey] = useState<string | null>(null);
     const [playbackStates, setPlaybackStates] = useState<Record<string, MosPlaybackState>>({});
+    const playbackStatesRef = useRef(playbackStates);
+    playbackStatesRef.current = playbackStates;
     const timersBySection = useRef<Record<string, PlaybackTimer>>({});
     const timerGeneration = useRef(0);
     const mounted = useRef(true);
+    const requestsInFlight = useRef(0);
+    const requestRevision = useRef(0);
 
     const clearSectionTimer = useCallback((sectionId: string | null | undefined) => {
         if (!sectionId) return;
@@ -78,6 +83,16 @@ export function useLBPortalController() {
         if (timer.timeout !== null) window.clearTimeout(timer.timeout);
         delete timersBySection.current[sectionId];
     }, []);
+
+    const clearInactiveSectionTimers = useCallback((snapshot: PlasmaPlaybackSnapshot) => {
+        if (snapshot.identityVersion === 1) {
+            for (const sectionId of Object.keys(timersBySection.current)) clearSectionTimer(sectionId);
+            return;
+        }
+        for (const section of snapshot.sections) {
+            if (!['ON_A', 'ON_B', 'ON_SINGLE'].includes(section.state)) clearSectionTimer(section.sectionId);
+        }
+    }, [clearSectionTimer]);
 
     const expireSectionTimer = useCallback((sectionId: string, generation: number) => {
         const timer = timersBySection.current[sectionId];
@@ -153,7 +168,45 @@ export function useLBPortalController() {
         return () => { disposed = true; };
     }, []);
 
-    const sendPlay = useCallback(async (object: MosObject, action: MosPlaybackAction = 'PLAY'): Promise<boolean> => {
+    useEffect(() => {
+        if (!connection || status !== 'ready') return;
+        let disposed = false;
+        let polling = false;
+        let pending: AbortController | null = null;
+        const poll = async () => {
+            if (disposed || polling || requestsInFlight.current) return;
+            const revision = requestRevision.current;
+            polling = true;
+            const abort = new AbortController();
+            pending = abort;
+            const timeout = window.setTimeout(() => abort.abort(), connection.timeoutMs ?? 5000);
+            try {
+                const response = await fetch(`${connection.endpoint}/v1/playback-state`, {
+                    headers: {Authorization: `Bearer ${connection.accessKey}`}, cache: 'no-store', signal: abort.signal,
+                });
+                if (!response.ok) throw new Error('Playback state unavailable.');
+                const data = await response.json() as {playback?: unknown};
+                if (disposed || requestsInFlight.current || revision !== requestRevision.current) return;
+                if (!isPlaybackSnapshot(data.playback)) throw new Error('Invalid playback state.');
+                if (data.playback.busy) return;
+                const snapshot = data.playback;
+                clearInactiveSectionTimers(snapshot);
+                setPlaybackStates(current => reconcileMosPlayback(current, snapshot));
+                setLastPlayedObjectKey(current => current && playbackStatesRef.current[current]
+                    && !reconcileMosPlayback({[current]: playbackStatesRef.current[current]}, snapshot)[current]?.onAir ? null : current);
+            } catch {
+                if (!disposed && !requestsInFlight.current && revision === requestRevision.current) {
+                    setPlaybackStates(current => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith('mos-source:'))));
+                    setLastPlayedObjectKey(current => current?.startsWith('mos-source:') ? null : current);
+                }
+            } finally { window.clearTimeout(timeout); pending = null; polling = false; }
+        };
+        void poll();
+        const interval = window.setInterval(() => void poll(), 1500);
+        return () => { disposed = true; pending?.abort(); window.clearInterval(interval); };
+    }, [connection, status, clearInactiveSectionTimers]);
+
+    const sendPlay = useCallback(async (object: MosObject, action: MosPlaybackAction = 'PLAY', source?: PlasmaMosSourceIdentity): Promise<boolean> => {
         if (!connection || status !== 'ready') {
             setMessage(`Configurează conexiunea LB-Portal în Setări înainte de ${action}.`);
             return false;
@@ -166,10 +219,13 @@ export function useLBPortalController() {
             source: 'plasma.test',
             type: action === 'PLAY' ? 'mos-play' : 'mos-resume',
             template: object.slug,
+            ...(source ? {plasmaMosSource: source} : {}),
             ...(action === 'PLAY' && params ? {params} : {}),
         };
         setBusy(true);
         setMessage(null);
+        requestsInFlight.current++;
+        requestRevision.current++;
         try {
             const abortController = new AbortController();
             const timeout = window.setTimeout(() => abortController.abort(), connection.timeoutMs ?? 5000);
@@ -183,16 +239,19 @@ export function useLBPortalController() {
                     signal: abortController.signal,
                 });
             } finally { window.clearTimeout(timeout); }
-            const result = await response.json().catch(() => ({})) as {requestId?: string; error?: string; execution?: ExecutionResult};
+            const result = await response.json().catch(() => ({})) as {requestId?: string; error?: string; execution?: ExecutionResult; playback?: unknown};
             if (!response.ok || result.requestId !== requestId) throw new Error(result.error || `LB-Portal a răspuns cu HTTP ${response.status}.`);
             if (!mounted.current) return false;
-            const objectKey = object.objectKey || object.commandId;
+            const objectKey = source ? mosPlaybackKey(source) : object.objectKey || object.commandId;
             if (!result.execution || !['completed', 'noop'].includes(result.execution.status || '')) throw new Error(result.execution?.error || result.error || 'LB-Portal nu a confirmat starea graficii de la LiveBoard.');
+            const snapshot = isPlaybackSnapshot(result.playback) ? result.playback : null;
+            if (snapshot) clearInactiveSectionTimers(snapshot);
             if (action === 'PLAY' && result.execution.onAir) {
                 const sectionId = result.execution.sectionId ?? null;
                 const automaticMs = automaticRemainingMs(result.execution);
                 if (sectionId) {
-                    if (result.execution.status === 'noop') updateNoopTimer(sectionId, objectKey, automaticMs);
+                    if (snapshot?.identityVersion === 1) clearSectionTimer(sectionId);
+                    else if (result.execution.status === 'noop') updateNoopTimer(sectionId, objectKey, automaticMs);
                     else if (automaticMs === null) clearSectionTimer(sectionId);
                     else scheduleSectionTimer(sectionId, objectKey, automaticMs);
                 }
@@ -201,8 +260,10 @@ export function useLBPortalController() {
                 setPlaybackStates(current => {
                     const next = {...current};
                     if (sectionId) for (const [key, state] of Object.entries(next)) if (state.sectionId === sectionId) next[key] = {...state, onAir: false};
-                    next[objectKey] = {onAir: !expiredImmediately, sectionId};
-                    return next;
+                    next[objectKey] = {onAir: !expiredImmediately, sectionId,
+                        ...(source ? {template: object.slug} : {}),
+                        ...(snapshot?.requestInstanceId ? {instanceId: snapshot.requestInstanceId, sessionId: snapshot.sessionId} : {})};
+                    return snapshot ? reconcileMosPlayback(next, snapshot) : next;
                 });
                 setLastPlayedObjectKey(current => expiredImmediately
                     ? current === objectKey ? null : current
@@ -210,7 +271,10 @@ export function useLBPortalController() {
             } else if (action === 'RESUME' && result.execution.onAir === false) {
                 const sectionId = result.execution.sectionId ?? playbackStates[objectKey]?.sectionId ?? null;
                 clearSectionTimer(sectionId);
-                setPlaybackStates(current => ({...current, [objectKey]: {onAir: false, sectionId}}));
+                setPlaybackStates(current => {
+                    const next = {...current, [objectKey]: {onAir: false, sectionId}};
+                    return snapshot ? reconcileMosPlayback(next, snapshot) : next;
+                });
                 setLastPlayedObjectKey(current => current === objectKey ? null : current);
             } else {
                 throw new Error('LiveBoard nu a confirmat schimbarea stării graficii.');
@@ -223,8 +287,8 @@ export function useLBPortalController() {
                 ? 'LB-Portal nu a răspuns în 5 secunde. Verifică aplicația, IP-ul și portul.'
                 : error instanceof Error ? localizeLBPortalMessage(error.message) : 'Cererea către LB-Portal a eșuat.');
             return false;
-        } finally { if (mounted.current) setBusy(false); }
-    }, [clearSectionTimer, connection, expireSectionTimer, playbackStates, scheduleSectionTimer, status, updateNoopTimer]);
+        } finally { requestsInFlight.current--; if (mounted.current) setBusy(false); }
+    }, [clearInactiveSectionTimers, clearSectionTimer, connection, expireSectionTimer, playbackStates, scheduleSectionTimer, status, updateNoopTimer]);
 
     return {status, busy, message, lastPlayedObjectKey, playbackStates, sendPlay};
 }

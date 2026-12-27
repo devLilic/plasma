@@ -51,6 +51,7 @@ export default function EnpsDailyEditions({editions, onImport}: Props) {
 
     useEffect(() => {
         let active = true;
+        setCatalogError('');
         axios.post<{playlists: CatalogPlaylist[]}>(route('playlists.enps.today-catalog'))
             .then(response => {
                 if (active) setCatalog(response.data.playlists ?? []);
@@ -63,17 +64,18 @@ export default function EnpsDailyEditions({editions, onImport}: Props) {
             });
 
         return () => { active = false; };
-    }, []);
+    }, [editions]);
 
     const displayGroups = useMemo(() => editions.map(group => {
         const matchingCatalog = catalog.filter(item => normalizeTitle(item.title) === normalizeTitle(group.title));
-        const displayed: DisplayPlaylist[] = matchingCatalog.map(item => item.existingPlaylist
+        const localIds = new Set(editions.flatMap(edition => edition.playlists.map(playlist => playlist.id)));
+        const displayed: DisplayPlaylist[] = matchingCatalog.map(item => item.existingPlaylist && localIds.has(item.existingPlaylist.id)
             ? {
                 key: `local:${item.existingPlaylist.id}`,
                 title: item.existingPlaylist.title,
                 workAt: item.workAt,
                 localId: item.existingPlaylist.id,
-                catalogPlaylist: null,
+                catalogPlaylist: item,
             }
             : {
                 key: `enps:${item.path}:${item.guid}`,

@@ -40,6 +40,7 @@ Route::prefix('/v1')->middleware('auth:sanctum')->group(function () {
     Route::get('/playlists/{playlist}', [PlaylistController::class, 'show']);
 
     Route::post('crop', [ExternalImagesController::class, 'crop']);
+    Route::post('crop/clipboard', [ExternalImagesController::class, 'cropClipboard']);
 
     Route::post('/article', [ArticleController::class, 'store']);
     Route::patch('/article', [ArticleController::class, 'update']);

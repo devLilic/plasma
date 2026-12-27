@@ -1,8 +1,10 @@
 import {MosObject, MosTimelineEntry} from '@/types';
 
 export type MosSequenceRow =
-    | {kind: 'mos'; key: string; object: MosObject | null; snippet: string; unlocated: boolean; zone: 'before' | 'after'; manuallyPositioned: boolean}
+    | {kind: 'mos'; key: string; object: MosObject | null; snippet: string; unlocated: boolean; zone: 'before' | 'after'; manuallyPositioned: boolean; recoveredFromVox?: boolean}
     | {kind: 'vox'; key: string; count: number | null; snippet: string; unlocated: false; zone: 'before' | 'after'; manuallyPositioned: false};
+
+export type {PlasmaMosSourceIdentity} from '@/Utils/mosPlaybackSnapshot';
 
 const keyFor = (object: MosObject) => object.objectKey || object.commandId;
 const isVoxGraphic = (object: MosObject) => /^(?:\d+[_-])?VOX(?:[_-]|$)/i.test(object.slug || '');
@@ -10,6 +12,7 @@ const isNameGraphic = (object: MosObject) => /(?:^|[_-])(?:Nume|Name)(?:[_-]|$)/
 const hasEditableValues = (object: MosObject) => (object.editableObjects || []).some(field => field.value.trim() !== '');
 const hasTitleValue = (object: MosObject) => !isVoxGraphic(object) && !isNameGraphic(object) && (object.editableObjects || []).some(field => (field.role === 'title' || field.name.trim().toLocaleLowerCase() === 'titlu') && field.value.trim() !== '');
 const stableMosKey = (object: MosObject, occurrence: number) => `mos:${encodeURIComponent(keyFor(object))}:${occurrence}`;
+
 
 function prioritizeFirstTitle(rows: MosSequenceRow[], objects: MosObject[]): MosSequenceRow[] {
     const title = objects.find(hasTitleValue);
@@ -36,9 +39,13 @@ export function orderMosSequence(
     // Older article payloads have no timeline. Keep their original MOS list usable;
     // an explicitly supplied empty timeline is authoritative.
     if (entries == null) {
-        return prioritizeFirstTitle(applySavedOrder(objects.map((object, index) => ({
-            kind: 'mos' as const, key: stableMosKey(object, index + 1), object, snippet: '', unlocated: false, zone: 'before' as const, manuallyPositioned: false,
-        })), savedOrder, savedZones), objects);
+        const occurrences = new Map<string, number>();
+        return prioritizeFirstTitle(applySavedOrder(objects.map(object => {
+            const key = keyFor(object);
+            const count = (occurrences.get(key) || 0) + 1;
+            occurrences.set(key, count);
+            return {kind: 'mos' as const, key: stableMosKey(object, count), object, snippet: '', unlocated: false, zone: 'before' as const, manuallyPositioned: false};
+        }), savedOrder, savedZones), objects);
     }
     const currentByObjectKey = new Map(objects.filter(object => object.objectKey).map(object => [object.objectKey!, object]));
     const commandIdCounts = new Map<string, number>();
@@ -63,7 +70,7 @@ export function orderMosSequence(
         const identity = keyFor(object);
         const occurrence = (occurrences.get(identity) || 0) + 1;
         occurrences.set(identity, occurrence);
-        return {kind: 'mos', key: stableMosKey(object, occurrence), object, snippet: entry.snippet, unlocated: entry.position === null, zone: entry.position === null ? 'after' : 'before', manuallyPositioned: false};
+        return {kind: 'mos', key: stableMosKey(object, occurrence), object, snippet: entry.snippet, unlocated: entry.position === null, zone: entry.position === null ? 'after' : 'before', manuallyPositioned: false, recoveredFromVox: entry.recoveredFromVox};
     });
     const appended = new Set<string>();
     objects.filter(object => {
@@ -90,15 +97,30 @@ function applySavedOrder(rows: MosSequenceRow[], savedOrder: string[], savedZone
     for (const key of savedOrder) {
         const row = byKey.get(key);
         if (!row || row.kind !== 'mos' || seen.has(key)) continue;
+        // Older saved orders included these graphics at the end because
+        // their positions were hidden by VOX. Honor explicit manual moves.
+        if (row.recoveredFromVox && !Object.hasOwn(savedZones, key)) continue;
         orderedMos.push(row);
         seen.add(key);
     }
-    for (const row of rows) if (row.kind === 'mos' && !seen.has(row.key)) orderedMos.push(row);
+    // A saved order may predate newly located interventions. Keep the
+    // operator's relative order and insert new rows before their next
+    // automatically located, saved neighbour.
+    const before = new Map<string, MosSequenceRow[]>();
+    let nextSaved: string | null = null;
+    const trailing: MosSequenceRow[] = [];
+    for (const row of [...rows].reverse()) {
+        if (row.kind !== 'mos') continue;
+        if (seen.has(row.key)) { nextSaved = row.key; continue; }
+        if (nextSaved === null) trailing.unshift(row);
+        else before.set(nextSaved, [row, ...(before.get(nextSaved) || [])]);
+    }
+    const merged = orderedMos.flatMap(row => [...(before.get(row.key) || []), row]).concat(trailing);
 
     // VOX markers are anchored to the text scan and are not part of the saved
     // MOS drag order. Reorder MOS rows only into the existing MOS slots.
     let nextMos = 0;
-    const ordered = rows.map(row => row.kind === 'vox' ? row : orderedMos[nextMos++]);
+    const ordered = rows.map(row => row.kind === 'vox' ? row : merged[nextMos++]);
 
     return ordered.map(row => {
         const zone = savedZones[row.key] || (row.kind === 'mos' && row.unlocated ? 'after' : 'before');
@@ -130,7 +152,7 @@ export function moveMosSequenceRow(
             insertAt = lastBefore + 1;
         }
     }
-    const nextSource = {...source, zone: targetZone, manuallyPositioned: source.manuallyPositioned || source.zone !== targetZone};
+    const nextSource = {...source, zone: targetZone, manuallyPositioned: true};
     remaining.splice(insertAt, 0, nextSource);
     return remaining;
 }

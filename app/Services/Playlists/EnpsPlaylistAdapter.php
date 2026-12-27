@@ -26,6 +26,16 @@ class EnpsPlaylistAdapter
             }
         }
         usort($scripts, fn ($a, $b) => (int) ($a['ScriptOrder'] ?? 0) <=> (int) ($b['ScriptOrder'] ?? 0));
+        // Known story names help distinguish a custom segment suffix from a hyphen in a title.
+        $storyNames = [];
+        foreach ($scripts as $script) {
+            $title = $script['RecordPointer']['ListData']['Title'] ?? null;
+            if (! is_string($title) || trim($title) === '') {
+                continue;
+            }
+            $name = preg_replace('/-(?:'.self::SEGMENTS.')(?:[ -]+(?:'.self::SEGMENTS.'))*\s*$/iu', '', trim($title));
+            $storyNames[mb_strtoupper(trim($name))] = true;
+        }
         $groups = [];
         foreach ($scripts as $script) {
             $data = $script['RecordPointer']['ListData'] ?? null;
@@ -44,6 +54,8 @@ class EnpsPlaylistAdapter
             }
             $name = $slug;
             $segment = 'TEXT';
+            $customLabel = null;
+            $explicitLabel = $this->recordSegment($script);
             $segmentPattern = '(?:'.self::SEGMENTS.')';
             if (preg_match('/-('.$segmentPattern.'(?:[ -]+'.$segmentPattern.')*)\s*$/iu', $slug, $matches, PREG_OFFSET_CAPTURE)) {
                 preg_match_all('/'.self::SEGMENTS.'/iu', $matches[1][0], $suffixes);
@@ -55,6 +67,33 @@ class EnpsPlaylistAdapter
                 $name = trim(substr($slug, 0, $matches[0][1]));
             } elseif (preg_match('/^TEASE\b/iu', $name)) {
                 $segment = 'TEASE';
+            } else {
+                // ENPS may use arbitrary segment names, e.g. NO COMMENT. Only
+                // remove a suffix when metadata or another story row identifies it.
+                $separator = strrpos($slug, '-');
+                if ($separator !== false) {
+                    $base = trim(substr($slug, 0, $separator));
+                    $suffix = trim(substr($slug, $separator + 1));
+                    if ($suffix !== '' && (($explicitLabel !== null && mb_strtoupper($suffix) === mb_strtoupper($explicitLabel))
+                        || isset($storyNames[mb_strtoupper($base)]))) {
+                        $name = $base;
+                        $explicitLabel ??= $suffix;
+                    } elseif ($explicitLabel === null && $base !== ''
+                        && preg_match('/^[\p{Lu}][\p{Lu}\p{M} ]+$/u', $suffix)) {
+                        // A standalone custom suffix still has a BETA role. Keep
+                        // the full title when no other row confirms the base.
+                        $explicitLabel = $suffix;
+                    }
+                }
+                if ($explicitLabel !== null) {
+                    $label = mb_strtoupper($explicitLabel);
+                    if (preg_match('/^(?:'.self::SEGMENTS.')$/u', $label)) {
+                        $segment = $label === 'INTO' ? 'INTRO' : $label;
+                    } else {
+                        $segment = 'BETA';
+                        $customLabel = $explicitLabel;
+                    }
+                }
             }
             $index = array_key_last($groups);
             if ($index === null || mb_strtoupper($groups[$index]['name']) !== mb_strtoupper($name)) {
@@ -64,6 +103,7 @@ class EnpsPlaylistAdapter
             $groups[$index]['records'][] = [
                 'slug' => $slug,
                 'segment' => $segment,
+                'customLabel' => $customLabel,
                 'text' => $this->completeText($beginText, $segment, $script['BasicContent'] ?? []),
                 'mosObjects' => EnpsBasicContent::mosObjects($script['BasicContent'] ?? []),
                 'hasContent' => is_bool($script['_PlasmaHasContent'] ?? null)
@@ -96,7 +136,7 @@ class EnpsPlaylistAdapter
                 if (preg_match('/(?:^|\n)\s*(?:TITLU|TITLE)\s*:\s*([^\n]+)/iu', $text, $title)) {
                     $article->title = mb_substr(mb_strtoupper(trim($title[1])), 0, 100);
                 }
-                $parts = $this->sections($text);
+                $parts = $this->sections($text, $record['customLabel']);
                 foreach ($parts as $part) {
                     if ($part['type'] === 'INTRO' && $hasIntroSource && $record['segment'] !== 'INTRO') {
                         continue;
@@ -186,6 +226,32 @@ class EnpsPlaylistAdapter
     private static function hasText(mixed $value): bool
     {
         return is_string($value) && trim(strip_tags($value)) !== '';
+    }
+
+    private function recordSegment(array $script): ?string
+    {
+        $pointer = $script['RecordPointer'] ?? [];
+        $fields = [];
+        foreach ([$script, $pointer, $pointer['ListData'] ?? []] as $record) {
+            if (! is_array($record)) {
+                continue;
+            }
+            $fields = array_merge($fields, array_change_key_case($record, CASE_LOWER));
+            foreach (($record['ObjectProperties'] ?? []) as $property) {
+                if (is_array($property) && is_string($property['FieldName'] ?? null)) {
+                    $fields[mb_strtolower($property['FieldName'])] = $property['FieldValue'] ?? null;
+                }
+            }
+        }
+        foreach (['segment', 'segments', 'storytype', 'articletype'] as $key) {
+            foreach (is_array($fields[$key] ?? null) ? $fields[$key] : [$fields[$key] ?? null] as $value) {
+                if (is_string($value) && trim($value) !== '') {
+                    return trim($value);
+                }
+            }
+        }
+
+        return null;
     }
 
     private static function hasLinkedContent(mixed $links): bool
@@ -305,9 +371,12 @@ class EnpsPlaylistAdapter
         return $result;
     }
 
-    private function sections(string $text): array
+    private function sections(string $text, ?string $customLabel = null): array
     {
         $text = $this->text($text);
+        if ($customLabel !== null) {
+            $text = preg_replace('/^\h*'.preg_quote($customLabel, '/').'\h*(?::\h*|$)/imu', 'BETA: ', $text);
+        }
         $lines = $this->editorialLines(explode("\n", $text));
         foreach ($lines as $index => $line) {
             $marker = $this->sectionMarker(trim($line));
@@ -321,7 +390,7 @@ class EnpsPlaylistAdapter
             }
         }
         $sections = [];
-        $type = 'INTRO';
+        $type = $customLabel !== null ? 'BETA' : 'INTRO';
         $paragraphs = [];
         $buffer = [];
         $flush = function () use (&$buffer, &$paragraphs): void {

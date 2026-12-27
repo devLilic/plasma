@@ -1,4 +1,4 @@
-import React from 'react';
+import React, {useState} from 'react';
 import {DocumentTextIcon, PhotoIcon, SignalIcon, TrashIcon, XMarkIcon} from '@heroicons/react/24/outline';
 import {Article} from '@/types';
 import ArticleTypeBadge from '@/Components/Articles/ArticleTypeBadge';
@@ -28,10 +28,11 @@ const ArticleWorkspace = ({article, activeTab, onTabChange, onOpenOnAir, onDelet
     const {removeBackgroundImage} = useActions();
     const types = article.article_types?.length ? article.article_types : [article.article_type];
     const intro = introPreview(article.intro || '');
+    const [cropActive, setCropActive] = useState(false);
 
     return (
-        <section className="ios-card min-w-0 overflow-hidden">
-            <header className={`border-b border-white/70 px-4 pt-4 sm:px-6 sm:pt-5 ${operatorMode ? 'pb-2 sm:pb-3' : 'pb-4 sm:pb-5'}`}>
+        <section className={`ios-card min-w-0 overflow-hidden ${operatorMode ? 'prepare-workspace' : ''}`}>
+            <header className={`border-b border-white/70 px-4 pt-4 sm:px-6 sm:pt-5 ${operatorMode ? 'prepare-stage-header pb-2 sm:pb-3' : 'pb-4 sm:pb-5'}`}>
                 <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
                     <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -41,7 +42,7 @@ const ArticleWorkspace = ({article, activeTab, onTabChange, onOpenOnAir, onDelet
                         <p className="mt-2 line-clamp-2 text-sm font-bold uppercase tracking-[0.08em] text-[#65728a] sm:text-base">{article.subtitle || article.title || article.technical_title}</p>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-2xl border border-white/70 bg-white/28 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,.75)]">
-                        {article.image && (
+                        {article.image && !operatorMode && (
                             <button type="button" onClick={onOpenOnAir} className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#ff3b30] px-3 text-xs font-bold text-white shadow-sm transition hover:bg-[#e52f26]">
                                 <SignalIcon className="h-4 w-4"/>onAIR
                             </button>
@@ -65,17 +66,17 @@ const ArticleWorkspace = ({article, activeTab, onTabChange, onOpenOnAir, onDelet
                 </div>
             </header>
 
-            <div className={`min-h-[520px] px-4 pb-4 sm:px-6 sm:pb-6 ${operatorMode ? 'pt-2 sm:pt-3' : 'pt-4 sm:pt-6'}`}>
+            <div className={`px-4 sm:px-6 ${operatorMode ? 'pb-3 pt-2 sm:pb-4' : 'min-h-[520px] pb-4 pt-4 sm:pb-6 sm:pt-6'}`}>
                 {!operatorMode && activeTab === 'text' ? (
                     <ArticleTextContent article={article} showMosTimeline={showMos}/>
                 ) : (
-                    <div className="space-y-5">
-                        {operatorMode && !article.image && <section data-operator-intro className="mx-auto max-w-4xl rounded-[20px] border border-white/70 bg-white/35 p-4 sm:p-5" aria-label="Intro pentru știre">
+                    <div className={operatorMode ? 'space-y-3' : 'space-y-5'}>
+                        {operatorMode && !article.image && <section data-operator-intro className="prepare-intro-card mx-auto max-w-4xl rounded-[20px] border border-white/70 bg-white/35 p-4 sm:p-5" aria-label="Intro pentru știre">
                             <p className="text-xs font-bold uppercase tracking-[0.1em] text-[#7c899d]">Intro știre</p>
-                            <p className="mt-2 whitespace-pre-wrap break-normal text-sm leading-6 text-[#2c3443] [hyphens:none]">{intro || 'Acest material nu are intro.'}</p>
+                            <p className="prepare-intro-text mt-2 whitespace-pre-wrap break-normal text-sm leading-6 text-[#2c3443] [hyphens:none]" tabIndex={0}>{intro || 'Acest material nu are intro.'}</p>
                         </section>}
                         {article.image ? (
-                            <div className={`relative mx-auto grid max-w-4xl rounded-[22px] border border-white/75 bg-white/50 shadow-sm ${operatorMode ? 'grid-cols-1 overflow-hidden md:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.2fr)]' : 'gap-5 p-4 pr-14 md:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.2fr)]'}`}>
+                            <div className={`relative mx-auto grid max-w-4xl rounded-[22px] border border-white/75 bg-white/50 shadow-sm ${operatorMode ? 'prepare-image-card grid-cols-1 overflow-hidden md:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.2fr)]' : 'gap-5 p-4 pr-14 md:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.2fr)]'}`}>
                                 <div className={`min-w-0 ${operatorMode ? 'h-full' : ''}`}>
                                     <div className={`article-image-preview relative ${operatorMode ? 'h-full' : ''}`}>
                                         <ImageWithLoader src={article.image.thumbnailUrl} alt="Imagine selectată" containerClassName={`w-full overflow-hidden bg-[#e9edf5] ${operatorMode ? 'h-full' : 'aspect-video rounded-2xl'}`} className="h-full w-full object-cover"/>
@@ -91,7 +92,7 @@ const ArticleWorkspace = ({article, activeTab, onTabChange, onOpenOnAir, onDelet
                                 </div>
                                 <div data-operator-intro={operatorMode ? '' : undefined} aria-label={operatorMode ? 'Intro pentru știre' : undefined} className={`flex min-w-0 flex-col justify-center ${operatorMode ? 'p-4 sm:p-5' : ''}`}>
                                     <p className="text-xs font-bold uppercase tracking-[0.1em] text-[#7c899d]">Intro știre</p>
-                                    <p className={`mt-2 text-sm leading-6 text-[#2c3443] [hyphens:none] ${operatorMode ? 'whitespace-pre-wrap break-normal' : 'line-clamp-6 overflow-hidden whitespace-normal break-normal'}`}>{intro || 'Acest material nu are intro.'}</p>
+                                    <p tabIndex={operatorMode ? 0 : undefined} className={`mt-2 text-sm leading-6 text-[#2c3443] [hyphens:none] ${operatorMode ? 'prepare-intro-text whitespace-pre-wrap break-normal' : 'line-clamp-6 overflow-hidden whitespace-normal break-normal'}`}>{intro || 'Acest material nu are intro.'}</p>
                                 </div>
                             </div>
                         ) : (
@@ -100,12 +101,12 @@ const ArticleWorkspace = ({article, activeTab, onTabChange, onOpenOnAir, onDelet
                                 <p className="mt-2 line-clamp-6 overflow-hidden whitespace-normal break-normal text-sm leading-6 text-[#2c3443] [hyphens:none]">{intro || 'Acest material nu are intro.'}</p>
                             </div> : null
                         )}
-                        {operatorMode && <nav className="live-adjacent-articles" aria-label="Navigare articole Pregătire" data-operator-navigation>
+                        {operatorMode && !cropActive && <nav className="live-adjacent-articles" aria-label="Navigare articole Pregătire" data-operator-navigation>
                             <AdjacentArticleButton article={previousArticle} direction="previous" disabled={!previousArticle} onClick={onPreviousArticle}/>
                             <AdjacentArticleButton article={nextArticle} direction="next" disabled={!nextArticle} onClick={onNextArticle}/>
                         </nav>}
                         {showMos && <ArticleMosContent objects={article.mos_objects}/>}
-                        <ImageEditorContent article={article} operatorMode={operatorMode}/>
+                        <ImageEditorContent article={article} operatorMode={operatorMode} compactLibrary={operatorMode} onCropActiveChange={operatorMode ? setCropActive : undefined}/>
                     </div>
                 )}
             </div>

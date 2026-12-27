@@ -1,15 +1,17 @@
 import {DragEvent, useEffect, useMemo, useState} from 'react';
 import axios from 'axios';
 import {Dialog, DialogPanel, DialogTitle} from '@headlessui/react';
-import {ChevronLeftIcon, ChevronRightIcon, PencilSquareIcon, ArrowPathIcon, XMarkIcon, PlayIcon} from '@heroicons/react/24/outline';
+import {ChevronLeftIcon, ChevronRightIcon, PencilSquareIcon, ArrowPathIcon, XMarkIcon, PlayIcon, StopIcon} from '@heroicons/react/24/outline';
 import {Article, MosObject} from '@/types';
 import {useDispatch} from 'react-redux';
 import {AppDispatch} from '@/Store/store';
 import {articlesActions} from '@/Store/article/article.slice';
 import ArticleMosContent from '@/Components/Articles/ArticleMosContent';
 import type {LBPortalStatus, MosPlaybackAction, MosPlaybackState} from '@/Components/Articles/useLBPortalController';
-import {MosSequenceRow, moveMosSequenceRow, orderMosSequence} from '@/Components/Articles/mosSequence';
+import {MosSequenceRow, moveMosSequenceRow, orderMosSequence, type PlasmaMosSourceIdentity} from '@/Components/Articles/mosSequence';
 import {compareMosFieldOrder} from '@/Components/Articles/mosFieldOrder';
+import {usePinnedMosRows} from '@/Components/Articles/usePinnedMosRows';
+import {mosPlaybackKey, mosPlaybackSourceForRow} from '@/Utils/mosPlaybackSnapshot';
 
 interface MosOverrideResponse {data: MosObject}
 interface MosOrphan {id: number; fieldName: string; value: string; createdAt: string}
@@ -29,18 +31,18 @@ interface MosWorkspaceProps {
     commandMessage?: string | null
     lastPlayedObjectKey?: string | null
     playbackStates?: Record<string, MosPlaybackState>
-    onPlay?: (object: MosObject, action?: MosPlaybackAction) => Promise<boolean>
+    onPlay?: (object: MosObject, action?: MosPlaybackAction, source?: PlasmaMosSourceIdentity) => Promise<boolean>
 }
 
 const keyFor = (object: MosObject) => object.objectKey || object.commandId;
 const titleFor = (article: Article) => article.subtitle || article.title || article.technical_title;
 
-export async function requestMosPlay(live: boolean, object: MosObject, onPlay?: (object: MosObject, action?: MosPlaybackAction) => Promise<boolean>, onRequiresLive?: () => void, action: MosPlaybackAction = 'PLAY') {
+export async function requestMosPlay(live: boolean, object: MosObject, onPlay?: (object: MosObject, action?: MosPlaybackAction, source?: PlasmaMosSourceIdentity) => Promise<boolean>, onRequiresLive?: () => void, action: MosPlaybackAction = 'PLAY', source?: PlasmaMosSourceIdentity) {
     if (!live) {
         onRequiresLive?.();
         return false;
     }
-    return onPlay ? onPlay(object, action) : false;
+    return onPlay ? onPlay(object, action, source) : false;
 }
 
 export function MosWorkspace({article, previousArticle = null, nextArticle = null, previousDisabled = true, nextDisabled = true, onPrevious, onNext, live, showLBPortalControls = true, lbPortalStatus = 'unconfigured', commandBusy = false, commandMessage, lastPlayedObjectKey, playbackStates = {}, onPlay}: MosWorkspaceProps) {
@@ -92,6 +94,7 @@ export function MosWorkspace({article, previousArticle = null, nextArticle = nul
         ? sequencePreferences
         : {articleId: article?.id ?? 0, entryOrder: article?.mos_sequence_order || [], entryZones: article?.mos_sequence_zones || {}};
     const sequence = useMemo(() => orderMosSequence(article?.mos_timeline, objects, activeSequencePreferences.entryOrder, activeSequencePreferences.entryZones), [article?.mos_timeline, objects, activeSequencePreferences]);
+    const {scrollRef, pinned} = usePinnedMosRows(live, sequence, playbackStates, article);
 
     const persistSequence = async (rows: MosSequenceRow[]) => {
         if (!article?.playlist_id) return;
@@ -150,24 +153,28 @@ export function MosWorkspace({article, previousArticle = null, nextArticle = nul
         setDropTarget(current => current?.startsWith(targetPrefix) ? null : current);
     };
 
-    const renderSequenceRow = (row: MosSequenceRow) => {
+    const renderSequenceRow = (row: MosSequenceRow, pinnedCopy = false) => {
         if (row.kind === 'vox') return <li className="mos-sequence-vox" key={row.key} data-sequence-key={row.key}>{row.count === null ? 'VOX-uri' : row.count === 1 ? '1 VOX' : `${row.count} VOX-uri`}{row.snippet && <small>{row.snippet}</small>}</li>;
         const object = row.object;
         if (!object) return <li className="mos-sequence-missing" key={row.key} data-sequence-key={row.key}><span>Grafică MOS indisponibilă în sursă.</span>{row.snippet && <small>{row.snippet}</small>}</li>;
         const hasTextValues = object.editableObjects.some(field => field.value.trim() !== '');
         if (/^(?:\d+[_-])?VOX(?:[_-]|$)/i.test(object.slug || '') || (!hasTextValues && !object.slug)) return null;
         const key = keyFor(object);
+        const source = mosPlaybackSourceForRow(article, row.key);
+        const playbackKey = source ? mosPlaybackKey(source) : key;
+        const itemPlayback = playbackStates[playbackKey];
         const draft = drafts[key] || {};
         const dirty = object.editableObjects.some(field => field.fieldKey && Object.hasOwn(draft, field.fieldKey) && draft[field.fieldKey] !== field.value);
-        const playbackState = playbackStates[key]
-            ? playbackStates[key].onAir ? 'onair' : 'off'
+        const playbackState = itemPlayback
+            ? itemPlayback.onAir && (!itemPlayback.template || itemPlayback.template === object.slug) ? 'onair' : 'off'
             : !showLBPortalControls && (object.playbackState === 'active' || object.playbackState === 'paused') ? 'onair' : 'off';
         const playbackAction: MosPlaybackAction = playbackState === 'onair' ? 'RESUME' : 'PLAY';
-        const isLastPlayed = lastPlayedObjectKey === key;
         const isOnAir = playbackState === 'onair';
+        const isLastPlayed = lastPlayedObjectKey === playbackKey && (!source || isOnAir);
         const canEdit = !!object.editable && !!object.objectKey && !!object.revision && object.editableObjects.some(field => !!field.fieldKey);
         const invalidParams = object.editableObjects.some(field => field.value.length > 2000 || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(field.value));
         const playReady = !!object.slug && (playbackAction === 'RESUME' || (!dirty && !invalidParams));
+        const playbackButton = <button type="button" data-action={playbackAction} className="mos-playback-icon" disabled={(live && lbPortalStatus !== 'ready') || commandBusy || !playReady} onClick={() => requestMosPlay(live, object, onPlay, () => setLiveModeNoticeId(current => current + 1), playbackAction, source)} aria-label={isOnAir ? `Stop ${object.slug || 'grafică MOS'} (RESUME)` : `PLAY ${object.slug || 'grafică MOS'} către LB-Portal`} title={isOnAir ? 'Stop grafică · RESUME' : 'PLAY către LB-Portal'}>{isOnAir ? <StopIcon className="h-4 w-4" aria-hidden="true"/> : <PlayIcon className="h-4 w-4" aria-hidden="true"/>}</button>;
         const beginMosDrag = (event: DragEvent<HTMLSpanElement>) => {
             event.dataTransfer.effectAllowed = 'move';
             event.dataTransfer.setData('text/plain', row.key);
@@ -175,7 +182,7 @@ export function MosWorkspace({article, previousArticle = null, nextArticle = nul
             setDropTarget(null);
         };
         const templateLabelProps = {
-            draggable: !sequenceSaving,
+            draggable: !sequenceSaving && !pinnedCopy,
             onDragStart: beginMosDrag,
             onDragEnd: () => { setDraggedEntryKey(null); setDropTarget(null); },
             title: 'Trage pentru reordonare',
@@ -183,7 +190,8 @@ export function MosWorkspace({article, previousArticle = null, nextArticle = nul
         };
         const dropBefore = dropTarget === `${row.key}:before`;
         const dropAfter = dropTarget === `${row.key}:after`;
-        return <li className={`mos-sequence-mos${dropBefore ? ' mos-drop-before' : ''}${dropAfter ? ' mos-drop-after' : ''}`} key={row.key} data-sequence-key={row.key} data-zone={row.zone} onDragOver={event => dragOverRow(event, row)} onDragLeave={event => leaveDropTarget(event, `${row.key}:`)} onDrop={event => dropEntry(event, row.key, row.zone, event.clientY > event.currentTarget.getBoundingClientRect().top + event.currentTarget.getBoundingClientRect().height / 2)}>
+        const placeholder = !pinnedCopy && (pinned.top.includes(row.key) || pinned.bottom.includes(row.key));
+        return <li className={`mos-sequence-mos${placeholder ? ' mos-pinned-placeholder' : ''}${dropBefore && !pinnedCopy ? ' mos-drop-before' : ''}${dropAfter && !pinnedCopy ? ' mos-drop-after' : ''}`} key={row.key} data-sequence-key={pinnedCopy ? undefined : row.key} aria-hidden={placeholder || undefined} data-zone={row.zone} onDragOver={pinnedCopy ? undefined : event => dragOverRow(event, row)} onDragLeave={pinnedCopy ? undefined : event => leaveDropTarget(event, `${row.key}:`)} onDrop={pinnedCopy ? undefined : event => dropEntry(event, row.key, row.zone, event.clientY > event.currentTarget.getBoundingClientRect().top + event.currentTarget.getBoundingClientRect().height / 2)}>
             {(dropBefore || dropAfter) && <span className={`mos-drop-indicator ${dropAfter ? 'mos-drop-indicator-after' : 'mos-drop-indicator-before'}`} aria-hidden="true">Plasează aici</span>}
             <section className={`mos-override-card ${isOnAir || isLastPlayed ? 'mos-override-card-on-air' : ''}`} data-last-played={isLastPlayed || undefined}>
                 <div className="mos-graphic-tools" aria-label={`Opțiuni ${object.slug || 'grafică MOS'}`}>
@@ -191,8 +199,8 @@ export function MosWorkspace({article, previousArticle = null, nextArticle = nul
                     {canEdit && <button type="button" className="mos-edit-corrections" onClick={() => { setErrors(current => ({...current, [key]: ''})); setEditingKey(key); }} aria-label={`Editează corecțiile pentru ${object.slug || 'grafică MOS'}`}><PencilSquareIcon className="h-3.5 w-3.5"/>Editează</button>}
                 </div>
                 {hasTextValues
-                    ? <ArticleMosContent objects={[object]} compact templateLabelProps={templateLabelProps} action={<button type="button" data-action={playbackAction} className="mos-playback-icon" disabled={(live && lbPortalStatus !== 'ready') || commandBusy || !playReady} onClick={() => requestMosPlay(live, object, onPlay, () => setLiveModeNoticeId(current => current + 1), playbackAction)} aria-label={`${playbackAction} ${object.slug || 'grafică MOS'} către LB-Portal`} title={`${playbackAction} către LB-Portal`}>{playbackAction === 'RESUME' ? <ArrowPathIcon className="h-4 w-4" aria-hidden="true"/> : <PlayIcon className="h-4 w-4" aria-hidden="true"/>}</button>}/>
-                    : <div className="mos-graphic-only"><span className="mos-inline-template-label" {...templateLabelProps}>{object.slug}</span><button type="button" data-action={playbackAction} className="mos-playback-icon" disabled={(live && lbPortalStatus !== 'ready') || commandBusy || !playReady} onClick={() => requestMosPlay(live, object, onPlay, () => setLiveModeNoticeId(current => current + 1), playbackAction)} aria-label={`${playbackAction} ${object.slug} către LB-Portal`} title={`${playbackAction} către LB-Portal`}>{playbackAction === 'RESUME' ? <ArrowPathIcon className="h-4 w-4" aria-hidden="true"/> : <PlayIcon className="h-4 w-4" aria-hidden="true"/>}</button></div>}
+                    ? <ArticleMosContent objects={[object]} compact templateLabelProps={templateLabelProps} action={playbackButton}/>
+                    : <div className="mos-graphic-only"><span className="mos-inline-template-label" {...templateLabelProps}>{object.slug}</span>{playbackButton}</div>}
                 {row.snippet && <p className="mos-speech-snippet">{row.snippet}</p>}
                 {showLBPortalControls && (lbPortalStatus === 'loading' || lbPortalStatus === 'unconfigured' || lbPortalStatus === 'error' || !playReady) && <div className="mos-profile-controls">
                     <div className="mos-profile-buttons">
@@ -300,20 +308,28 @@ export function MosWorkspace({article, previousArticle = null, nextArticle = nul
                 <span><small>NEXT</small><strong>{nextArticle?.technical_title || 'Ultimul articol'}</strong></span><ChevronRightIcon className="h-4 w-4" aria-hidden="true"/>
             </button>
         </nav>
-        <div className="mos-workspace-scroll">
+        <div className="mos-scroll-area">
+        <div className="mos-workspace-scroll" ref={scrollRef}>
             {sequence.length ? <>
                 <ol className="mos-sequence" aria-label="Elemente MOS ordonate automat">
-                    {sequence.filter(row => row.zone === 'before').map(renderSequenceRow)}
+                    {sequence.filter(row => row.zone === 'before').map(row => renderSequenceRow(row))}
                 </ol>
                 {(sequence.some(row => row.zone === 'after') || draggedEntryKey) && <div className={`mos-sequence-divider${dropTarget?.startsWith('divider:') ? ' mos-divider-drop-active' : ''}`} role="separator" aria-label="Elemente MOS fără poziție automată sau poziționate manual" onDragOver={dragOverDivider} onDragLeave={event => leaveDropTarget(event, 'divider:')} onDrop={event => dropEntry(event, null, event.clientY < event.currentTarget.getBoundingClientRect().top + event.currentTarget.getBoundingClientRect().height / 2 ? 'before' : 'after')}>
                     <span>{dropTarget?.startsWith('divider:') ? `Plasează ${dropTarget.endsWith(':before') ? 'înainte de' : 'după'} separator` : 'Fără poziție automată / mutate manual'}</span>
                 </div>}
                 {sequence.some(row => row.zone === 'after') && <ol className="mos-sequence" aria-label="Elemente MOS neidentificate automat sau mutate manual">
-                    {sequence.filter(row => row.zone === 'after').map(renderSequenceRow)}
+                    {sequence.filter(row => row.zone === 'after').map(row => renderSequenceRow(row))}
                 </ol>}
             </> : <p className="mos-no-objects">Articolul nu are valori MOS disponibile.</p>}
             {orphanError && <p className="mos-error" role="alert">{orphanError}</p>}
             {!!orphans.length && <details className="mos-orphans"><summary>Corecții fără grafică sursă · {orphans.length}</summary>{orphans.map(orphan => <div key={orphan.id}><span>{orphan.fieldName}: {orphan.value}</span><button type="button" onClick={() => void removeOrphan(orphan)}>Elimină</button></div>)}</details>}
+        </div>
+        {(['top', 'bottom'] as const).map(edge => {
+            const rows = sequence.filter(row => pinned[edge].includes(row.key));
+            return rows.length > 0 && <div key={edge} className={`mos-pinned-stack mos-pinned-${edge}`} aria-label={edge === 'top' ? 'Grafice active fixate sus' : 'Grafice active fixate jos'}>
+                <ol className="mos-sequence">{rows.map(row => renderSequenceRow(row, true))}</ol>
+            </div>;
+        })}
         </div>
         <Dialog open={!!editingObject} onClose={closeEditor} className="relative z-[100]">
             <div className="fixed inset-0 bg-[#12203a]/45 backdrop-blur-sm" aria-hidden="true"/>

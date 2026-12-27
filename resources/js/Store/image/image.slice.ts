@@ -7,13 +7,12 @@ import {Image} from "@/types";
 import {TypeRootState} from "@/Store/store";
 import {imagesApi} from "@/API/images.api";
 
-const imagesAdapter = createEntityAdapter<Image>({
-    sortComparer: (a, b) => b.id - a.id
-})
+const imagesAdapter = createEntityAdapter<Image>()
 
 const initialState = imagesAdapter.getInitialState({
     loading: false,
-    error: ''
+    error: '',
+    requestId: ''
 })
 
 export const imagesSlice = createSlice({
@@ -30,18 +29,36 @@ export const imagesSlice = createSlice({
 
     extraReducers: builder => {
         builder
-            .addCase(fetchImages.pending, (state) => {
+            .addCase(fetchImages.pending, (state, action) => {
                 state.loading = true
+                state.error = ''
+                state.requestId = action.meta.requestId
             })
-            .addCase(fetchImages.fulfilled, (state, action: PayloadAction<Image[]>) => {
+            .addCase(fetchImages.fulfilled, (state, action) => {
+                if (state.requestId !== action.meta.requestId) return
                 state.loading = false
                 imagesAdapter.setAll(state, action.payload)
             })
-            .addCase(fetchImages.rejected, (state) => {
+            .addCase(fetchImages.rejected, (state, action) => {
+                if (state.requestId !== action.meta.requestId) return
                 state.loading = false
                 state.error = 'Imaginile nu au putut fi încărcate.'
             })
-            .addCase(searchImages.fulfilled, imagesAdapter.setAll)
+            .addCase(searchImages.pending, (state, action) => {
+                state.loading = true
+                state.error = ''
+                state.requestId = action.meta.requestId
+            })
+            .addCase(searchImages.fulfilled, (state, action) => {
+                if (state.requestId !== action.meta.requestId) return
+                state.loading = false
+                imagesAdapter.setAll(state, action.payload)
+            })
+            .addCase(searchImages.rejected, (state, action) => {
+                if (state.requestId !== action.meta.requestId) return
+                state.loading = false
+                state.error = 'Căutarea imaginilor a eșuat.'
+            })
             .addCase(removeImage.fulfilled, (state, action: PayloadAction<{ id: number }>) => {
                 imagesAdapter.removeOne(state, action.payload.id)
             })

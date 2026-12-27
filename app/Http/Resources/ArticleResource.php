@@ -6,6 +6,7 @@ use App\Services\Enps\EnpsBasicContent;
 use App\Services\Articles\ArticleMosTimeline;
 use App\Services\Articles\MosOverrideService;
 use App\Services\Articles\ArticleMosSequenceOrderService;
+use App\Services\Articles\PlasmaOnAirMosSequence;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -63,6 +64,7 @@ class ArticleResource extends JsonResource
             'enps_marker_color' => $this->enps_marker_color,
             'mos_objects' => $mosObjects,
             'mos_timeline' => $mosTimeline,
+            'mos_playback_ids' => app(PlasmaOnAirMosSequence::class)->identities(['mos_objects' => $mosObjects, 'mos_timeline' => $mosTimeline]),
             'mos_sequence_order' => $mosSequenceOrder['entryOrder'],
             'mos_sequence_zones' => $mosSequenceOrder['entryZones'],
             'playlist_id' => $this->playlist_id,

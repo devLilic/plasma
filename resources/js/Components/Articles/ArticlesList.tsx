@@ -210,9 +210,10 @@ const ArticlesList = ({playlistTitle, renderLayout}: ArticlesListProps) => {
     const openLiveForCurrent = () => applySelection(enterLiveMode({mode, hasEnteredLive: hasEnteredLive.current, currentArticleId: currentArticle?.id ?? null, previewArticleId: previewId, mosArticleId}));
     const openPreparation = () => applySelection(leaveLiveMode({mode, hasEnteredLive: hasEnteredLive.current, currentArticleId: currentId || null, previewArticleId: previewId, mosArticleId}));
     const openNewArticle = (position: number) => { changeNewArticlePosition(position); setIsNewArticleDialogOpen(true); };
-    const requestDelete = () => {
-        if (!currentArticle) return;
-        markForDelete(currentArticle.id); setIsConfirmDialogOpen(true);
+    const requestDelete = (id?: number) => {
+        const articleId = id ?? currentArticle?.id;
+        if (!articleId) return;
+        markForDelete(articleId); setIsConfirmDialogOpen(true);
     };
     const confirmDelete = () => {
         if (articleToDelete) deleteArticle({id: articleToDelete});
@@ -331,7 +332,7 @@ const ArticlesList = ({playlistTitle, renderLayout}: ArticlesListProps) => {
                     ? currentArticle
                         ? <ArticleWorkspace article={currentArticle} activeTab={activeTab} onTabChange={setActiveTab} onOpenOnAir={openLiveForCurrent} onDelete={requestDelete} showMos={false} operatorMode previousArticle={previousCurrentArticle} nextArticle={nextCurrentArticle} onPreviousArticle={() => { if (previousCurrentArticle) selectArticle(previousCurrentArticle.id); }} onNextArticle={() => { if (nextCurrentArticle) selectArticle(nextCurrentArticle.id); }}/>
                         : <EmptyOperatorPanel title="Niciun articol selectat" body="Alege o știre din playlist. Selecția nu va fi schimbată automat." />
-                    : <LiveImageStage article={previewArticle} playlistToggle={livePlaylistToggle} previousArticle={previousPreviewArticle} nextArticle={nextPreviewArticle} previousDisabled={!previousPreviewArticle} nextDisabled={!nextPreviewArticle} onPrevious={() => movePreview(-1)} onNext={() => movePreview(1)} viewer={viewer} viewerBusy={viewerBusy} viewerError={viewerError} onRefreshViewer={() => void refreshViewer()} onShow={(article, draft) => { if (transformTimer.current) clearTimeout(transformTimer.current); void sendViewerCommand('show', article, draft); }} onShowDefault={(article, draft) => { if (transformTimer.current) clearTimeout(transformTimer.current); void sendViewerCommand('show-default', article, draft); }} onHide={() => { if (transformTimer.current) clearTimeout(transformTimer.current); void sendViewerCommand('hide'); }} transform={transform} onTransformChange={setTransform}/>}
+                    : <LiveImageStage article={previewArticle} onDelete={() => { if (previewArticle) requestDelete(previewArticle.id); }} playlistToggle={livePlaylistToggle} previousArticle={previousPreviewArticle} nextArticle={nextPreviewArticle} previousDisabled={!previousPreviewArticle} nextDisabled={!nextPreviewArticle} onPrevious={() => movePreview(-1)} onNext={() => movePreview(1)} viewer={viewer} viewerBusy={viewerBusy} viewerError={viewerError} onRefreshViewer={() => void refreshViewer()} onShow={(article, draft) => { if (transformTimer.current) clearTimeout(transformTimer.current); void sendViewerCommand('show', article, draft); }} onShowDefault={(article, draft) => { if (transformTimer.current) clearTimeout(transformTimer.current); void sendViewerCommand('show-default', article, draft); }} onHide={() => { if (transformTimer.current) clearTimeout(transformTimer.current); void sendViewerCommand('hide'); }} transform={transform} onTransformChange={setTransform}/>}
             </main>
             <MosWorkspace article={mosArticle} previousArticle={previousMosArticle} nextArticle={nextMosArticle} previousDisabled={!previousMosArticle} nextDisabled={!nextMosArticle} onPrevious={() => moveMos(-1)} onNext={() => moveMos(1)} live={mode === 'live'} showLBPortalControls lbPortalStatus={lbPortal.status} commandBusy={lbPortal.busy} commandMessage={lbPortal.message} lastPlayedObjectKey={lbPortal.lastPlayedObjectKey} playbackStates={lbPortal.playbackStates} onPlay={lbPortal.sendPlay}/>
         </div>

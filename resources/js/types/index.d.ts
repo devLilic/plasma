@@ -55,6 +55,7 @@ export interface MosObject {
 
 export interface MosTimelineEntry {
     kind: 'mos' | 'vox'
+    recoveredFromVox?: boolean
     position: number | null
     sourceLine: number | null
     count: number | null
@@ -75,6 +76,7 @@ export interface Article {
     article_types: ArticleType[]
     mos_objects?: MosObject[]
     mos_timeline?: MosTimelineEntry[]
+    mos_playback_ids?: Record<string, string>
     mos_sequence_order?: string[]
     mos_sequence_zones?: Record<string, 'before' | 'after'>
       enps_marker_color?: "yellow" | "red" | "green" | null

@@ -8,6 +8,7 @@ import Tab from '@/Components/Material/Tab';
 import TabsHeader from '@/Components/Material/TabHeader';
 import TabsBody from '@/Components/Material/TabsBody';
 import {Article} from '@/types';
+import {useTypedSelector} from '@/Hooks/useTypedSelector';
 
 type ImageEditorTab = 'external' | 'local' | 'upload' | 'plasma';
 
@@ -18,13 +19,22 @@ interface ImageEditorContentProps {
     allowUpload?: boolean
     autoFocusLibrarySearch?: boolean
     operatorMode?: boolean
+    compactLibrary?: boolean
+    onCropActiveChange?: (active: boolean) => void
     plasmaContent?: React.ReactNode
     internetContent?: React.ReactNode
     operatorLeadingAction?: React.ReactNode
 }
 
-const ImageEditorContent = ({onImageSelected = () => undefined, article, initialTab = 'external', allowUpload = true, autoFocusLibrarySearch = false, operatorMode = false, plasmaContent, internetContent, operatorLeadingAction}: ImageEditorContentProps) => {
+const ImageEditorContent = ({onImageSelected = () => undefined, article, initialTab = 'external', allowUpload = true, autoFocusLibrarySearch = false, operatorMode = false, compactLibrary = false, onCropActiveChange, plasmaContent, internetContent, operatorLeadingAction}: ImageEditorContentProps) => {
     const [operatorTab, setOperatorTab] = useState<ImageEditorTab>(initialTab);
+    const [clipboardActive, setClipboardActive] = useState(false);
+    const externalUrl = useTypedSelector(state => state.externalImages.selected.url);
+    const cropActive = operatorTab === 'external' && (Boolean(externalUrl.trim()) || clipboardActive);
+    useEffect(() => {
+        onCropActiveChange?.(cropActive);
+        return () => onCropActiveChange?.(false);
+    }, [cropActive, onCropActiveChange]);
     useEffect(() => setOperatorTab(initialTab), [article.id, initialTab]);
     const tabs = [
         {value: 'external', label: 'Internet', icon: GlobeAltIcon},
@@ -42,8 +52,8 @@ const ImageEditorContent = ({onImageSelected = () => undefined, article, initial
             {(plasmaContent ? [{value: 'plasma', label: 'Plasma', icon: TvIcon}, ...tabs] : tabs).map(item => <button key={item.value} type="button" role="tab" aria-selected={operatorTab === item.value} className={operatorTab === item.value ? 'active' : ''} onClick={() => setOperatorTab(item.value as ImageEditorTab)}><item.icon className="h-4 w-4"/>{item.label}</button>)}
         </nav>}
         {operatorTab === 'plasma' && plasmaContent}
-        {operatorTab === 'external' && <>{internetContent}<GoogleTab article={article} onImageSelected={onImageSelected}/></>}
-        {operatorTab === 'local' && <LocalTab article={article} onImageSelected={onImageSelected} autoFocusSearch={autoFocusLibrarySearch}/>}
+        {operatorTab === 'external' && <>{internetContent}<GoogleTab article={article} onImageSelected={onImageSelected} compact onClipboardActiveChange={setClipboardActive}/></>}
+        {operatorTab === 'local' && <LocalTab article={article} onImageSelected={onImageSelected} autoFocusSearch={compactLibrary || autoFocusLibrarySearch} compact={compactLibrary}/>}
         {operatorTab === 'upload' && allowUpload && <UploadTab handleModal={onImageSelected}/>}
     </div>;
 

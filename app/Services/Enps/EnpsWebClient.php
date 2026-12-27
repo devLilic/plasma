@@ -129,14 +129,11 @@ class EnpsWebClient
             $pointer = $script['RecordPointer'] ?? [];
             $fields = $this->fieldsFromRecord(is_array($pointer) ? $pointer : []);
             $title = $this->firstText($fields, ['title']);
-            if (($title !== null && preg_match('/-(?:INTRO|INTO)\s*$/iu', $title))
-                || in_array('INTRO', $this->segmentsFromFields($this->fieldsFromRecord($script)), true)) {
-                continue;
-            }
             $guid = $this->firstText($fields, ['guid']);
             if ($guid === null || in_array(trim($guid, '{}'), ['0', '00000000-0000-0000-0000-000000000000'], true)) {
-                if ($this->firstText($fields, ['title']) === null) {
-                    continue; // Structural rows without a record have no BasicContent.
+                if ($title === null || preg_match('/-(?:INTRO|INTO)\s*$/iu', $title)
+                    || in_array('INTRO', $this->segmentsFromFields($this->fieldsFromRecord($script)), true)) {
+                    continue; // Structural rows and unaddressable introductions retain their rundown text.
                 }
                 throw new EnpsWebException('invalid_response', 'Un element ENPS nu conține GUID pentru BasicContent.', 422);
             }

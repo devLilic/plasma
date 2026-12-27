@@ -26,6 +26,53 @@ class ArticleMosTimelineTest extends TestCase
         return ['commandId' => $id, 'slug' => $name === 'Titlu' ? '05_Titlu_Ultima_Ora' : '06_Nume_Ultima_Ora', 'editableObjects' => $fields];
     }
 
+    public function test_named_headings_after_vox_are_located_before_vox_groups_are_built(): void
+    {
+        $graphic = fn ($id, $value) => [
+            'commandId' => $id, 'slug' => '02_Nume',
+            'editableObjects' => [['name' => 'Titlu', 'value' => $value, 'role' => 'title']],
+        ];
+        $objects = [
+            $graphic('dan', 'DAN PERCIUN, ministrul Educației'),
+            $graphic('liliana', 'LILIANA NEAGA, lector, Universitatea Ion Creangă'),
+            $graphic('dmitri', 'DMITRI LECARȚEV, președinte al Congresului Ucrainenilor'),
+        ];
+        $text = implode("\n", [
+            'VOX EA RO 1234 TC 00:01…00:08 Primul vox.',
+            'VOX EL RO 1235 TC 00:01…00:08 Al doilea vox.',
+            'DMITRI LECARȚEV, președinte al Congresului Ucrainenilor',
+            '0974 TC 03:08 ...03:29 Cu părere de rău acum avem în jur de 30.',
+            'TEXT Narațiune.',
+            'VOX EA RO 1236 TC 00:01…00:08 Alt vox.',
+            'LILIANA NEAGA, lector, Universitatea Ion Creangă',
+            '3171 TC 00:35….01:04 Sunt studenți care vin cu nivelul zero.',
+            'VOX EA RO 1237 TC 00:01…00:08 Alt vox.',
+            'DAN PERCIUN, ministrul Educației',
+            '0951 TC 00:26....00:47 Pentru adulți cunoașteți bine că din 2023.',
+            'VOX EA RO 1238 TC 00:01…00:08 Ultimul vox.',
+        ]);
+
+        $events = app(ArticleMosTimeline::class)->forArticle(
+            new Article, $objects, [['type' => 'BETA', 'paragraphs' => [$text]]],
+        );
+
+        $this->assertSame(['vox', 'mos', 'vox', 'mos', 'vox', 'mos', 'vox'], array_column($events, 'kind'));
+        $this->assertSame([2, null, 1, null, 1, null, 1], array_column($events, 'count'));
+        $this->assertSame(['dmitri', 'liliana', 'dan'], array_column(array_column($events, 'object'), 'commandId'));
+        $this->assertSame(['Cu părere de rău acum avem în', 'Sunt studenți care vin cu nivelul zero', 'Pentru adulți cunoașteți bine că din 2023'],
+            array_column(array_values(array_filter($events, fn ($event) => $event['kind'] === 'mos')), 'snippet'));
+    }
+
+    public function test_a_bare_name_inside_vox_does_not_consume_a_speaker_command(): void
+    {
+        $objects = [$this->graphic('first', 'NUME', 'ANA ȘERBAN'), $this->graphic('second', 'NUME', 'ANA ȘERBAN')];
+        $text = "VOX\nANA ȘERBAN\nO mențiune în material.\nSNC ANA ȘERBAN\nPrima declarație aici.\nSNC ANA ȘERBAN\nA doua declarație aici.";
+        $events = app(ArticleMosTimeline::class)->scan($text, $objects);
+        $this->assertSame(['vox', 'mos', 'mos'], array_column($events, 'kind'));
+        $this->assertSame(['first', 'second'], array_column(array_column($events, 'object'), 'commandId'));
+        $this->assertSame(['Prima declarație aici', 'A doua declarație aici'], array_column(array_slice($events, 1), 'snippet'));
+    }
+
     public function test_configured_02_name_graphic_uses_its_text_value_to_extract_the_persons_seven_spoken_words(): void
     {
         $object = ['commandId' => 'name-lower-third', 'slug' => '02_Nume', 'editableObjects' => [
@@ -251,10 +298,10 @@ class ArticleMosTimelineTest extends TestCase
 
         $events = app(ArticleMosTimeline::class)->scan($text, [$fuzzy, $exact]);
 
-        $this->assertSame(['fuzzy', 'exact'], array_column(array_column($events, 'object'), 'commandId'));
+        $this->assertSame(['exact', 'fuzzy'], array_column(array_column($events, 'object'), 'commandId'));
         $this->assertSame([
-            'A doua declarație conține 3 idei clare',
             'Prima declarație conține 2 idei clare pentru',
+            'A doua declarație conține 3 idei clare',
         ], array_column($events, 'snippet'));
     }
 
@@ -450,8 +497,8 @@ class ArticleMosTimelineTest extends TestCase
         ];
         $before = $text;
         $events = app(ArticleMosTimeline::class)->scan($text, $objects);
-        $this->assertSame(['nosatii', 'title', null, 'reporter'], array_map(fn ($event) => $event['object']['commandId'] ?? null, $events));
-        $this->assertSame(['Cinci incidente raportate și fixate așa ca', '', '', 'Unul dintre aparatele de zbor a explodat'], array_column($events, 'snippet'));
+        $this->assertSame(['title', 'reporter', null, 'nosatii'], array_map(fn ($event) => $event['object']['commandId'] ?? null, $events));
+        $this->assertSame(['', 'Unul dintre aparatele de zbor a explodat', '', 'Cinci incidente raportate și fixate așa ca'], array_column($events, 'snippet'));
         $this->assertSame($before, $text);
     }
 
@@ -485,12 +532,12 @@ class ArticleMosTimelineTest extends TestCase
         $speaker = $this->graphic('ana', 'NUME', 'ANA ȘERBAN', 'reporter');
         $text = "MUNCA PESTE PROGRAM\nINTRO Munca peste program\nSNC ANA ȘERBAN\nPrima intervenție are șapte cuvinte distincte aici. Continuare.\nTEXT MUNCA PESTE PROGRAM\nO ALTĂ ȘTIRE\nSNC ANA ȘERBAN\nA doua intervenție conține alte cuvinte aici. Continuare.";
         $events = app(ArticleMosTimeline::class)->scan($text, [$title, $duplicate, $other, $speaker]);
-        $this->assertSame(['title', 'other-title', 'ana', 'ana'], array_column(array_column($events, 'object'), 'commandId'));
-        $this->assertSame(['', '', 'Prima intervenție are șapte cuvinte distincte aici', 'A doua intervenție conține alte cuvinte aici'], array_column($events, 'snippet'));
-        $this->assertSame([0, 5, 2, 6], array_column($events, 'sourceLine'));
+        $this->assertSame(['title', 'ana', 'other-title', 'ana'], array_column(array_column($events, 'object'), 'commandId'));
+        $this->assertSame(['', 'Prima intervenție are șapte cuvinte distincte aici', '', 'A doua intervenție conține alte cuvinte aici'], array_column($events, 'snippet'));
+        $this->assertSame([0, 2, 5, 6], array_column($events, 'sourceLine'));
     }
 
-    public function test_first_unique_speaker_occurrences_follow_enps_order_and_repeats_follow_text_order(): void
+    public function test_all_speaker_occurrences_follow_text_order(): void
     {
         $ion = $this->graphic('ion', 'NUME', 'ION TABARTA');
         $elena = $this->graphic('elena', 'NUME', 'ELENA POPESCU');
@@ -504,8 +551,8 @@ class ArticleMosTimelineTest extends TestCase
 
         $events = app(ArticleMosTimeline::class)->scan($text, [$ion, $elena]);
 
-        $this->assertSame(['ion', 'elena', 'ion', 'ion', 'elena'], array_column(array_column($events, 'object'), 'commandId'));
-        $this->assertSame([2, 0, 4, 6, 8], array_column($events, 'sourceLine'));
+        $this->assertSame(['elena', 'ion', 'ion', 'ion', 'elena'], array_column(array_column($events, 'object'), 'commandId'));
+        $this->assertSame([0, 2, 4, 6, 8], array_column($events, 'sourceLine'));
     }
 
     public function test_same_regular_title_with_different_short_titles_keeps_both_graphics(): void
@@ -518,12 +565,13 @@ class ArticleMosTimelineTest extends TestCase
         $this->assertSame(['first', 'second'], array_column(array_column($events, 'object'), 'commandId'));
     }
 
-    public function test_consecutive_vox_markers_count_occurrences_not_speaker_numbers_and_do_not_cross_text_blocks(): void
+    public function test_vox_markers_are_counted_between_located_graphics(): void
     {
-        $text = "VOX 1\nPrimul citat.\nVOX 2\nAl doilea citat.\n\nTEXT Narațiune.\nVOX\nAlt citat.\nSTAND UP PERSOANĂ FĂRĂ MOS\nIntervenție.\nVOXURI\nTEXT Final.\nVOXURI 3";
-        $events = app(ArticleMosTimeline::class)->scan($text, []);
-        $this->assertSame([2, 1, null, 3], array_column($events, 'count'));
-        $this->assertSame(['vox', 'vox', 'vox', 'vox'], array_column($events, 'kind'));
+        $objects = [$this->graphic('ana', 'NUME', 'ANA ȘERBAN'), $this->graphic('ion', 'NUME', 'ION TABARTA')];
+        $text = "VOX 1\nPrimul citat.\nVOX 2\nAl doilea citat.\nTEXT Narațiune.\nVOX\nAlt citat.\nSNC ANA ȘERBAN\nIntervenție.\nVOXURI\nTEXT Final.\nSNC ION TABARTA\nAltă intervenție.\nVOXURI 3";
+        $events = app(ArticleMosTimeline::class)->scan($text, $objects);
+        $this->assertSame([3, null, null, null, 3], array_column($events, 'count'));
+        $this->assertSame(['vox', 'mos', 'vox', 'mos', 'vox'], array_column($events, 'kind'));
         $this->assertSame([], app(ArticleMosTimeline::class)->scan('Au fost mai multe voxuri în reportaj.', []));
     }
 

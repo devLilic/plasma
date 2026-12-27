@@ -10,6 +10,7 @@ use App\Models\Tag;
 use App\Services\Images\ExternalImageService;
 use App\Services\Images\ImageDeletionService;
 use App\Services\Images\ImageMatcher;
+use App\Services\Images\ImageTagSearch;
 use App\Services\Images\ImageStorage;
 use App\Services\Images\ImageThumbnailService;
 use Illuminate\Http\Request;
@@ -37,25 +38,37 @@ class ImagesController extends Controller
         return ImageResource::collection(Image::latest()->limit($limit)->with('tags')->get());
     }
 
-    public function search(Request $request, ImageMatcher $imageMatcher)
+    public function search(Request $request, ImageMatcher $imageMatcher, ImageTagSearch $tagSearch)
     {
         $validated = $request->validate([
             'query' => ['required', 'string', 'min:2', 'max:80'],
             'article_id' => ['nullable', 'integer', 'exists:articles,id'],
         ]);
 
-        $images = Image::with('tags')->get()
-            ->filter(fn (Image $image) => $image->tags->contains(
-                fn (Tag $tag) => $imageMatcher->tagMatchesQuery($tag->title, $validated['query'])
-            ))
-            ->values();
+        $priorities = [];
+        $images = Image::with('tags')->latest()->orderByDesc('id')->get()
+            ->filter(function (Image $image) use ($tagSearch, $validated, &$priorities) {
+                $priority = $tagSearch->priority($image, $validated['query']);
+                if ($priority === null) {
+                    return false;
+                }
+                $priorities[$image->id] = $priority;
+
+                return true;
+            })->values();
+
+        // Show partial matches only when no whole-word match exists in the library.
+        if ($priorities !== [] && min($priorities) <= 3) {
+            $images = $images->filter(fn (Image $image) => $priorities[$image->id] <= 3)->values();
+        }
 
         if (! empty($validated['article_id'])) {
             $article = Article::findOrFail($validated['article_id']);
             $images = $imageMatcher->rank($images, [$article->title, $article->subtitle]);
-        } else {
-            $images = $images->sortByDesc(fn (Image $image) => $image->created_at?->getTimestamp() ?? $image->id)->values();
         }
+
+        // Stable sorting retains the article relevance or recency within each search priority.
+        $images = $images->sortBy(fn (Image $image) => $priorities[$image->id])->values();
 
         return ImageResource::collection($images->take(100));
     }

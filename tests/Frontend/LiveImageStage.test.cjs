@@ -11,7 +11,8 @@ const source = readFileSync(path.resolve(__dirname, '../../resources/js/Componen
 const compiled = ts.transpileModule(source, {compilerOptions: {jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS}}).outputText;
 const componentModule = {exports: {}};
 const mockRequire = id => {
-    if (id === '@heroicons/react/24/outline') return Object.fromEntries(['ArrowPathIcon', 'EyeSlashIcon', 'SignalIcon'].map(name => [name, () => null]));
+    if (id === '@heroicons/react/24/outline') return Object.fromEntries(['ArrowPathIcon', 'DocumentTextIcon', 'TrashIcon', 'EyeSlashIcon', 'SignalIcon'].map(name => [name, () => null]));
+    if (id === '@/Components/Articles/LiveSourceText') return {__esModule: true, default: () => null};
     if (id === '@/Components/UI/ImageWithLoader') return {__esModule: true, default: () => React.createElement('img')};
     if (id === '@/Components/Dialogs/ImageEditor/ImageEditorContent') return {__esModule: true, default: ({plasmaContent, internetContent}) => React.createElement(React.Fragment, null,
         React.createElement('section', {'data-testid': 'plasma'}, plasmaContent),

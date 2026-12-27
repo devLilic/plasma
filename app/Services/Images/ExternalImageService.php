@@ -19,13 +19,17 @@ class ExternalImageService
 
     public function crop(string $url, array $section): string
     {
+        return $this->cropContents($this->download($url), $section);
+    }
+
+    public function cropContents(string $contents, array $section, string $sourceField = 'data.url'): string
+    {
         $minimum = $this->qualitySettings->dimensions();
         $minimumCrop = $this->qualitySettings->cropDimensions($minimum);
-        $contents = $this->download($url);
         $source = @imagecreatefromstring($contents);
 
         if ($source === false) {
-            throw ValidationException::withMessages(['data.url' => 'Linkul nu conține o imagine validă.']);
+            throw ValidationException::withMessages([$sourceField => 'Sursa nu conține o imagine validă.']);
         }
 
         try {
@@ -33,7 +37,7 @@ class ExternalImageService
             $sourceHeight = imagesy($source);
             if ($sourceWidth < $minimum['width'] || $sourceHeight < $minimum['height']) {
                 throw ValidationException::withMessages([
-                    'data.url' => "Imaginea este prea mică. Folosește o imagine de minimum {$minimum['width']} × {$minimum['height']} px.",
+                    $sourceField => "Imaginea este prea mică. Folosește o imagine de minimum {$minimum['width']} × {$minimum['height']} px.",
                 ]);
             }
 
