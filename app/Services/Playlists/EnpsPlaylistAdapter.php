@@ -56,17 +56,9 @@ class EnpsPlaylistAdapter
             $segment = 'TEXT';
             $customLabel = null;
             $explicitLabel = $this->recordSegment($script);
-            $segmentPattern = '(?:'.self::SEGMENTS.')';
-            if (preg_match('/-('.$segmentPattern.'(?:[ -]+'.$segmentPattern.')*)\s*$/iu', $slug, $matches, PREG_OFFSET_CAPTURE)) {
-                preg_match_all('/'.self::SEGMENTS.'/iu', $matches[1][0], $suffixes);
-                $suffixes = array_map('strtoupper', $suffixes[0]);
-                // Compound labels such as "-AMB OFF" describe the OFF item in
-                // Plasma; AMB is an ENPS production cue, not another article.
-                $segment = in_array('OFF', $suffixes, true) ? 'OFF' : end($suffixes);
-                $segment = $segment === 'INTO' ? 'INTRO' : $segment;
-                $name = trim(substr($slug, 0, $matches[0][1]));
-            } elseif (preg_match('/^TEASE\b/iu', $name)) {
-                $segment = 'TEASE';
+            $known = $this->knownSegment($slug);
+            if ($known !== null) {
+                [$name, $segment] = $known;
             } else {
                 // ENPS may use arbitrary segment names, e.g. NO COMMENT. Only
                 // remove a suffix when metadata or another story row identifies it.
@@ -226,6 +218,35 @@ class EnpsPlaylistAdapter
     private static function hasText(mixed $value): bool
     {
         return is_string($value) && trim(strip_tags($value)) !== '';
+    }
+
+    /** @return array{string, string}|null */
+    private function knownSegment(string $slug): ?array
+    {
+        $segmentPattern = '(?:'.self::SEGMENTS.')';
+        if (preg_match('/-('.$segmentPattern.'(?:[ -]+'.$segmentPattern.')*)\s*$/iu', $slug, $matches, PREG_OFFSET_CAPTURE)) {
+            preg_match_all('/'.self::SEGMENTS.'/iu', $matches[1][0], $suffixes);
+            $suffixes = array_map('strtoupper', $suffixes[0]);
+            // Compound labels such as "-AMB OFF" describe the OFF item in
+            // Plasma; AMB is an ENPS production cue, not another article.
+            $segment = in_array('OFF', $suffixes, true) ? 'OFF' : end($suffixes);
+            $segment = $segment === 'INTO' ? 'INTRO' : $segment;
+            $name = trim(substr($slug, 0, $matches[0][1]));
+            return [$name, $segment];
+        }
+
+        return preg_match('/^TEASE\b/iu', $slug) ? [$slug, 'TEASE'] : null;
+    }
+
+    public function isIntroRecord(array $script): bool
+    {
+        $title = trim((string) ($script['RecordPointer']['ListData']['Title'] ?? ''));
+        $known = $this->knownSegment($title);
+        if ($known !== null) {
+            return $known[1] === 'INTRO';
+        }
+
+        return in_array(mb_strtoupper($this->recordSegment($script) ?? ''), ['INTRO', 'INTO'], true);
     }
 
     private function recordSegment(array $script): ?string

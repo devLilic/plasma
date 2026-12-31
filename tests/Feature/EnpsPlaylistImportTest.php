@@ -406,7 +406,7 @@ class EnpsPlaylistImportTest extends TestCase
         Storage::disk('local')->assertExists($playlist->source_enps_snapshot_path);
         $this->assertSame('rotated-secret', json_decode(Crypt::decryptString(session('enps_web.tokens')), true)['nom']);
         Http::assertSent(fn (Request $request) => str_contains($request->url(), '/api/RundownContent?') && str_contains($request->url(), 'returnText=true') && $request->hasHeader('X-ENPS-TOKEN', 'session-secret'));
-        $this->assertCount(4, Http::recorded(fn (Request $request) => str_contains($request->url(), '/api/BasicContent?')));
+        $this->assertCount(5, Http::recorded(fn (Request $request) => str_contains($request->url(), '/api/BasicContent?')));
         $this->assertSame(4, $playlist->enpsItems()->count());
         $this->assertStringNotContainsString('rotated-secret', Storage::disk('local')->get($playlist->source_enps_snapshot_path));
     }
@@ -460,7 +460,7 @@ class EnpsPlaylistImportTest extends TestCase
         $this->postJson('/playlists/enps/import', $this->selection())->assertConflict()->assertJsonPath('duplicate.id', $first->json('playlist.id'));
         $this->postJson('/playlists/enps/import', [...$this->selection(), 'copy' => true, 'requestId' => (string) Str::uuid()])->assertCreated();
         $this->assertSame(2, Playlist::count());
-        Http::assertSentCount(10);
+        Http::assertSentCount(12);
     }
 
     public function test_catalog_automatically_reconnects_an_expired_session(): void
@@ -480,7 +480,7 @@ class EnpsPlaylistImportTest extends TestCase
 
                 return $pingCount === 1 ? Http::response([], 401) : Http::response(['status' => true]);
             }
-            if (str_ends_with($request->url(), '/api/GlobalTables')) return Http::response([]);
+            if (parse_url($request->url(), PHP_URL_PATH) === '/json/api/GlobalTables') return Http::response([]);
             if (str_ends_with($request->url(), '/api/Lists')) return Http::response(['Records' => [['ListData' => ['Title' => 'Jurnal nou', 'Guid' => 'new-guid', 'Path' => 'P_NEWS\\W', 'Type' => 2]]]]);
 
             return Http::response([], 404);
@@ -497,9 +497,13 @@ class EnpsPlaylistImportTest extends TestCase
     {
         config(['services.enps.url' => 'http://enps.test/web/', 'services.enps.username' => 'test-user', 'services.enps.password' => 'private-password']);
         $this->activeSession();
-        Http::fake(function (Request $request) {
+        $attempts = 0;
+        Http::fake(function (Request $request) use (&$attempts) {
             if (str_ends_with($request->url(), '/api/Ping')) return Http::response([], 401);
-            if ($request->url() === 'http://enps.test/web/') throw new ConnectionException('operation timed out');
+            if ($request->url() === 'http://enps.test/web/') {
+                $attempts++;
+                throw new ConnectionException('operation timed out');
+            }
 
             return Http::response([], 404);
         });
@@ -508,7 +512,7 @@ class EnpsPlaylistImportTest extends TestCase
             ->assertServiceUnavailable()
             ->assertJsonPath('error.kind', 'reconnect_failed')
             ->assertJsonPath('error.message', 'Reconectarea automată la ENPS a eșuat după 2 încercări. Reîmprospătează manual conexiunea și încearcă din nou.');
-        $this->assertSame(2, Http::recorded(fn (Request $request) => $request->url() === 'http://enps.test/web/')->count());
+        $this->assertSame(2, $attempts);
         $this->assertNull(session('enps_web.tokens'));
     }
 
@@ -803,7 +807,7 @@ class EnpsPlaylistImportTest extends TestCase
         $this->assertSame('rundown-token', json_decode(Crypt::decryptString(session('enps_web.tokens')), true)['nom']);
         Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/api/Logon'));
         Http::assertSent(fn (Request $request) => str_contains($request->url(), '/api/RundownContent?') && str_contains($request->url(), 'returnText=true') && $request->hasHeader('X-ENPS-TOKEN', 'login-token'));
-        Http::assertSentCount(11);
+        Http::assertSentCount(14);
     }
 
     public function test_today_edition_open_skips_enps_when_the_playlist_was_accessed_within_five_minutes(): void

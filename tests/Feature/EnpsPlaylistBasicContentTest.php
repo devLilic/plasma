@@ -143,7 +143,7 @@ class EnpsPlaylistBasicContentTest extends TestCase
         unset($script);
         $basic = $fixture['CollectionScripts'][1]['BasicContent'];
         Http::fake(function (Request $request) use ($basic) {
-            if (str_contains($request->url(), '/api/BasicContent?')) {
+            if (str_contains($request->url(), '/api/BasicContent?') && str_contains($request->url(), 'guid=beta')) {
                 return Http::response([...$basic, 'ListData' => ['Guid' => 'beta']], 200, ['X-ENPS-TOKEN' => 'basic-beta']);
             }
 
@@ -162,8 +162,8 @@ class EnpsPlaylistBasicContentTest extends TestCase
         $this->assertSame($image->id, $article->image_id);
         $this->assertStringContainsString('Eu cred că a venit timpul', $text);
         $this->assertStringNotContainsString('T.C.', $text);
-        $this->assertCount(2, Http::recorded(fn (Request $request) => str_contains($request->url(), '/api/BasicContent?')));
-        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'guid=intro'));
+        $this->assertCount(4, Http::recorded(fn (Request $request) => str_contains($request->url(), '/api/BasicContent?')));
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), 'guid=intro'));
     }
 
     public function test_mos_values_follow_consecutive_story_groups_without_duplicating_shared_commands(): void
@@ -206,8 +206,8 @@ class EnpsPlaylistBasicContentTest extends TestCase
         $snapshot = Storage::disk('local')->get($playlist->source_enps_snapshot_path);
         $this->assertStringContainsString('TextCommands', $snapshot);
         $this->assertStringNotContainsString('private-secret', $snapshot);
-        $this->assertCount(2, Http::recorded(fn (Request $request) => str_contains($request->url(), '/api/BasicContent?')));
-        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/api/BasicContent?') && str_contains($request->url(), 'guid=intro'));
+        $this->assertCount(3, Http::recorded(fn (Request $request) => str_contains($request->url(), '/api/BasicContent?')));
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), '/api/BasicContent?') && str_contains($request->url(), 'guid=intro') && $request->hasHeader('X-ENPS-TOKEN', 'basic-beta'));
         Http::assertSent(function (Request $request) {
             if (! str_contains($request->url(), '/api/BasicContent?')) {
                 return false;
@@ -217,7 +217,7 @@ class EnpsPlaylistBasicContentTest extends TestCase
             return $request->method() === 'GET' && $query === ['database' => 'ITEM_DB', 'path' => 'P_NEWS\\W\\R_playlist', 'guid' => 'beta', 'hitHighlightTerm' => '']
                 && $request->hasHeader('X-ENPS-TOKEN', 'rundown-token');
         });
-        Http::assertSent(fn (Request $request) => str_contains($request->url(), 'guid=excluded') && $request->hasHeader('X-ENPS-TOKEN', 'basic-beta'));
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), 'guid=excluded') && $request->hasHeader('X-ENPS-TOKEN', 'basic-intro'));
         $this->assertSame('basic-excluded', json_decode(Crypt::decryptString(session('enps_web.tokens')), true)['nom']);
         $this->get(route('playlists.show', $playlist))->assertInertia(fn ($page) => $page
             ->has('articles', 1)
@@ -226,6 +226,37 @@ class EnpsPlaylistBasicContentTest extends TestCase
             ->where('articles.0.mos_objects.0.editableObjects.0.role', 'title')
             ->missing('articles.0.mos_objects.0.objectId')
             ->missing('articles.0.basic_content'));
+    }
+
+    public function test_addressable_intros_stay_in_the_snapshot_and_are_omitted_from_playlist_items(): void
+    {
+        $this->scripts = [
+            $this->script(1, 'intro', 'MD MATERIAL-INTRO'),
+            $this->script(2, 'into', 'MD ALT-INTO'),
+            $this->script(3, 'amb', 'MD AMBIANTA-AMB OFF'),
+            $this->script(4, 'compound', 'MD REPORTAJ-INTRO OFF'),
+            $this->script(5, 'tease', 'MD FINAL-INTRO TEASE'),
+            $this->script(6, 'opening', 'TEASE JURNAL'),
+            $this->script(7, 'metadata', 'MD PREZENTARE'),
+            $this->script(8, 'beta', 'MD MATERIAL-BETA'),
+            $this->script(9, 'tease-intro', 'TEASE JURNAL-INTRO'),
+        ];
+        $this->scripts[5]['RecordPointer']['ListData']['Segment'] = 'INTRO';
+        $this->scripts[6]['RecordPointer']['ListData']['Segment'] = 'into';
+        Http::fake(fn (Request $request) => $this->respond($request));
+
+        $playlist = $this->import();
+        $snapshot = json_decode(Storage::disk('local')->get($playlist->source_enps_snapshot_path), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(
+            ['intro', 'into', 'amb', 'compound', 'tease', 'opening', 'metadata', 'beta', 'tease-intro'],
+            array_map(fn ($script) => $script['BasicContent']['ListData']['Guid'], $snapshot['CollectionScripts'])
+        );
+        $intro = $snapshot['CollectionScripts'][0]['BasicContent'];
+        $this->assertSame('Text BasicContent diferit.', $intro['ListData']['BeginText']);
+        $this->assertArrayHasKey('command-intro', $intro['ObjectProperties'][0]['FieldValue']);
+        $this->assertStringNotContainsString('private-secret', json_encode($snapshot, JSON_THROW_ON_ERROR));
+        $this->assertSame(['amb', 'compound', 'tease', 'opening', 'beta'], $playlist->enpsItems()->pluck('source_guid')->all());
+        $this->assertSame([3, 4, 5, 6, 8], $playlist->enpsItems()->pluck('position')->all());
     }
 
     public function test_refresh_replaces_all_basic_content_removes_missing_items_and_preserves_images(): void
@@ -241,13 +272,18 @@ class EnpsPlaylistBasicContentTest extends TestCase
         $this->post(route('playlists.refresh-parsing', $playlist))->assertSessionHasNoErrors();
         $items = $playlist->enpsItems()->get();
         $this->assertSame(['off'], $items->pluck('source_guid')->all());
+        $snapshot = json_decode(Storage::disk('local')->get($playlist->fresh()->source_enps_snapshot_path), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(['intro', 'off'], array_map(
+            fn ($script) => $script['BasicContent']['ListData']['Guid'],
+            $snapshot['CollectionScripts']
+        ));
         foreach ($items as $item) {
             $this->assertSame('Valoare MOS actualizată', $item->mos_objects[0]['editableObjects'][0]['value']);
         }
         $this->assertSame($image->id, $article->fresh()->image_id);
         Storage::disk('local')->assertMissing($oldSnapshot);
         $this->assertStringContainsString('Valoare MOS actualizată', Storage::disk('local')->get($playlist->fresh()->source_enps_snapshot_path));
-        $this->assertCount(3, Http::recorded(fn (Request $request) => str_contains($request->url(), '/api/BasicContent?')));
+        $this->assertCount(5, Http::recorded(fn (Request $request) => str_contains($request->url(), '/api/BasicContent?')));
         $this->assertSame('Valoare MOS actualizată', $article->fresh()->mos_objects[0]['editableObjects'][0]['value']);
         $this->delete(route('playlists.destroy', $playlist))->assertRedirect('/playlists');
         $this->assertDatabaseCount('playlist_enps_items', 0);
@@ -275,7 +311,7 @@ class EnpsPlaylistBasicContentTest extends TestCase
         Http::fake(fn (Request $request) => $this->respond($request));
         $playlist = $this->import();
         $this->assertSame(['beta', 'excluded', 'beta'], $playlist->enpsItems()->pluck('source_guid')->all());
-        $this->assertCount(2, Http::recorded(fn (Request $request) => str_contains($request->url(), '/api/BasicContent?')));
+        $this->assertCount(3, Http::recorded(fn (Request $request) => str_contains($request->url(), '/api/BasicContent?')));
     }
 
     public function test_a_named_record_without_guid_does_not_silently_lose_basic_content(): void
@@ -285,6 +321,25 @@ class EnpsPlaylistBasicContentTest extends TestCase
         $this->postJson('/playlists/enps/import', $this->selection())->assertUnprocessable()->assertJsonPath('error.kind', 'invalid_response');
         $this->assertDatabaseCount('playlists', 0);
         Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/api/BasicContent?'));
+    }
+
+    public function test_invalid_intro_content_cannot_replace_the_snapshot_or_items_on_refresh(): void
+    {
+        $failIntro = false;
+        Http::fake(function (Request $request) use (&$failIntro) {
+            if ($failIntro && str_contains($request->url(), 'guid=intro')) {
+                return Http::response(['ListData' => ['Guid' => 'wrong-guid'], 'ObjectProperties' => []]);
+            }
+
+            return $this->respond($request);
+        });
+        $playlist = $this->import();
+        $snapshot = Storage::disk('local')->get($playlist->source_enps_snapshot_path);
+        $items = $playlist->enpsItems()->get()->toJson();
+        $failIntro = true;
+        $this->post(route('playlists.refresh-parsing', $playlist))->assertSessionHasErrors('playlist');
+        $this->assertSame($snapshot, Storage::disk('local')->get($playlist->fresh()->source_enps_snapshot_path));
+        $this->assertSame($items, $playlist->enpsItems()->get()->toJson());
     }
 
     public function test_invalid_basic_content_on_refresh_preserves_all_previous_data(): void

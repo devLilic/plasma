@@ -7,6 +7,8 @@ use App\Services\Enps\EnpsBasicContent;
 
 class EnpsPlaylistItems
 {
+    public function __construct(private readonly EnpsPlaylistAdapter $adapter) {}
+
     /** Called inside the same transaction as article and snapshot synchronization. */
     public function synchronize(Playlist $playlist, array $payload): void
     {
@@ -15,6 +17,9 @@ class EnpsPlaylistItems
         $playlist->enpsItems()->delete();
         foreach ($scripts as $position => $script) {
             if (! isset($script['BasicContent'], $script['_PlasmaSource'])) {
+                continue;
+            }
+            if ($this->adapter->isIntroRecord($script)) {
                 continue;
             }
             $source = $script['_PlasmaSource'];

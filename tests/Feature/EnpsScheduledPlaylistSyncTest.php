@@ -113,7 +113,7 @@ class EnpsScheduledPlaylistSyncTest extends TestCase
         if (str_ends_with($request->url(), '/api/Ping')) {
             return Http::response(['status' => true]);
         }
-        if (str_ends_with($request->url(), '/api/GlobalTables')) {
+        if (parse_url($request->url(), PHP_URL_PATH) === '/json/api/GlobalTables') {
             return Http::response([]);
         }
         if (str_ends_with($request->url(), '/api/Lists')) {
